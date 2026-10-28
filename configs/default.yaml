@@ -1,0 +1,28 @@
+experiment:
+  name: lenet_mnist
+  seed: 42
+  output_dir: runs
+
+data:
+  cache_dir: ./data/mnist
+  batch_size: 64
+  test_batch_size: 256
+  num_workers: 0
+  # ⚠️ 与 notebook 训练时保持一致，不要改成 0.1307 / 0.3081
+  normalize_mean: 0.1387
+  normalize_std: 0.3881
+
+model:
+  name: lenet
+  num_classes: 10
+  dropout: 0.3
+
+training:
+  epochs: 50
+  optimizer: adam          # adam | sgd | adamw
+  lr: 0.001
+  weight_decay: 0.0
+  scheduler:
+    type: none             # none | step | cosine
+
+device: auto               # auto | cpu | cuda
