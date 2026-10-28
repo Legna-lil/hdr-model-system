@@ -1,0 +1,75 @@
+# AGENTS.md
+
+## AI 开发历史与文档管理
+
+- 每完成一个相对独立的开发任务，优先在 docs/ai-history/ 新增 Markdown 工作记录，按 YYYY-MM-DD-任务名称.md 命名，并更新该目录 README 的历史索引。
+- 每份记录至少包含任务目标、修改内容、实际测试及结果、遗留问题。区分已执行验证、旧记录和计划步骤，不虚构测试或实验结果。
+- 新任务新增文件，不反复覆盖此前的历史记录；必要更正注明原因。
+- 不在项目根 README.md 追加 AI 工作日志。根 README 保留原始项目说明；只有项目使用方法、技术栈、目录结构等公共信息发生实质变化时，才考虑更新，并明确说明修改原因。
+- 不记录密码、Token、API Key 或其他敏感信息。
+- docs/ai-history/ 中的历史 Markdown 纳入正常 Git 版本管理，不为其添加忽略规则；提交仍须遵循用户授权，记录文档不代表获准自动 commit 或 push。
+
+## 通用开发规范
+Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+
+**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+### 1. Think Before Coding
+
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
+
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them - don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
+
+### 2. Simplicity First
+
+**Minimum code that solves the problem. Nothing speculative.**
+
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+### 3. Surgical Changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it - don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that YOUR changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+The test: Every changed line should trace directly to the user's request.
+
+### 4. Goal-Driven Execution
+
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+```
+
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
+---
+
+**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.

@@ -1,0 +1,2 @@
+import { ref, onMounted } from 'vue'
+export function useRemote(fetcher) { const data=ref(null),loading=ref(false),error=ref(''); let sequence=0; async function reload(){const current=++sequence; loading.value=true;error.value='';try{const value=await fetcher();if(current===sequence)data.value=value}catch(e){if(current===sequence)error.value=e.message}finally{if(current===sequence)loading.value=false}} onMounted(reload);return {data,loading,error,reload} }
