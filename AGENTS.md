@@ -9,6 +9,8 @@
 - 不记录密码、Token、API Key 或其他敏感信息。
 - docs/ai-history/ 中的历史 Markdown 纳入正常 Git 版本管理，不为其添加忽略规则；提交仍须遵循用户授权，记录文档不代表获准自动 commit 或 push。
 
+- 对既有工作的延续，优先在对应历史 Markdown 按时间追加独立小节，保留原有准确内容；无法合理归类时再新增记录并更新索引。
+
 ## 通用开发规范
 Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
@@ -73,3 +75,11 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+
+## 本地服务进程管理
+
+- 启动服务前检查目标端口和已有进程来源，不得停止、重启或覆盖用户通过 IDE 或其他方式自行启动的服务。
+- 记录本次任务启动的终端会话、PID、创建时间、启动命令及子进程，避免按端口号或进程名称猜测归属。
+- 完成开发、测试和联调后，优先通过原终端正常停止本次服务；必要时只终止已核实属于本次任务且身份仍匹配的进程及子进程。
+- 不使用按 java.exe、python.exe、node.exe 等名称批量结束进程的命令；无法确认归属的进程保留并报告。
+- 最终核对本次进程均已退出，报告目标端口状态，不留下本次任务自行启动的常驻服务，不清理用户环境或无关程序。

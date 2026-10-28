@@ -9,6 +9,12 @@ public class GlobalExceptionHandler {
  ResponseEntity<ApiResponse<Void>> status(ResponseStatusException e) { return ResponseEntity.status(e.getStatusCode()).body(new ApiResponse<>(e.getStatusCode().value(),e.getReason(),false,null)); }
  @ExceptionHandler({MethodArgumentTypeMismatchException.class,IllegalArgumentException.class})
  ResponseEntity<ApiResponse<Void>> invalid(Exception e) { return ResponseEntity.badRequest().body(new ApiResponse<>(400,"请求参数不合法",false,null)); }
+ @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+ ResponseEntity<ApiResponse<Void>> tooLarge(Exception e) { return ResponseEntity.status(413).body(new ApiResponse<>(413,"图片不能超过 2 MB",false,null)); }
+ @ExceptionHandler({org.springframework.web.multipart.support.MissingServletRequestPartException.class, org.springframework.web.bind.MissingServletRequestParameterException.class, org.springframework.web.multipart.MultipartException.class})
+ ResponseEntity<ApiResponse<Void>> missingFile(Exception e) { return ResponseEntity.badRequest().body(new ApiResponse<>(400,"请使用 multipart/form-data 上传 file 图片字段",false,null)); }
+ @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+ ResponseEntity<ApiResponse<Void>> unsupported(Exception e) { return ResponseEntity.status(415).body(new ApiResponse<>(415,"请使用 multipart/form-data 上传图片",false,null)); }
  @ExceptionHandler(Exception.class)
  ResponseEntity<ApiResponse<Void>> unexpected(Exception e) { return ResponseEntity.internalServerError().body(new ApiResponse<>(500,"服务器内部错误，请稍后重试",false,null)); }
 }

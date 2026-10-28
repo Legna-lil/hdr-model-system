@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import pyarrow.parquet as pq
+from PIL import Image
+from torch.utils.data import DataLoader, Dataset
+from torchvision import transforms
+
+TRAIN_FILE = "train-00000-of-00001.parquet"
+TEST_FILE = "test-00000-of-00001.parquet"
+
+
+def ensure_mnist_parquet(cache_dir: str | Path) -> tuple[Path, Path]:
+    """确保本地有 MNIST parquet，没有则从 HuggingFace 下载。"""
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    train_path = cache_dir / TRAIN_FILE
+    test_path = cache_dir / TEST_FILE
+
+    if train_path.exists() and test_path.exists():
+        return train_path, test_path
+
+    from huggingface_hub import snapshot_download
+    print(f"[data] downloading MNIST -> {cache_dir.resolve()}")
+    snapshot_download(
+        repo_id="ylecun/mnist",
+        repo_type="dataset",
+        local_dir=str(cache_dir),
+        allow_patterns=["*.parquet"],
+    )
+    if not (train_path.exists() and test_path.exists()):
+        raise FileNotFoundError(f"parquet not found under {cache_dir} after download")
+    return train_path, test_path
+
+
+class ParquetMNIST(Dataset):
+    """从 parquet 读 MNIST，image 字段是 {'bytes': PNG, 'path': None}。"""
+
+    def __init__(self, path: str | Path, transform=None):
+        table = pq.read_table(str(path)).to_pydict()
+        self.images = table["image"]
+        self.labels = table["label"]
+        self.transform = transform
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def __getitem__(self, idx):
+        img = Image.open(io.BytesIO(self.images[idx]["bytes"]))
+        label = int(self.labels[idx])
+        if self.transform is not None:
+            img = self.transform(img)
+        return img, label
+
+
+def build_transform(mean: float, std: float):
+    return transforms.Compose([
+        transforms.ToTensor(),
+        transforms.Normalize((mean,), (std,)),
+    ])
+
+
+def build_dataloaders(cfg: dict):
+    dcfg = cfg["data"]
+    train_path, test_path = ensure_mnist_parquet(dcfg["cache_dir"])
+
+    tf = build_transform(dcfg["normalize_mean"], dcfg["normalize_std"])
+    train_ds = ParquetMNIST(train_path, transform=tf)
+    test_ds  = ParquetMNIST(test_path,  transform=tf)
+
+    nw = dcfg.get("num_workers", 0)
+    train_loader = DataLoader(
+        train_ds, batch_size=dcfg["batch_size"], shuffle=True,
+        num_workers=nw, pin_memory=(nw > 0),
+    )
+    test_loader = DataLoader(
+        test_ds, batch_size=dcfg.get("test_batch_size", 256), shuffle=False,
+        num_workers=nw, pin_memory=(nw > 0),
+    )
+    return train_loader, test_loader

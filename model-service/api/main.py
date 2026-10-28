@@ -1,0 +1,95 @@
+"""Local single-model inference API. Run from model-service with uvicorn api.main:app."""
+from contextlib import asynccontextmanager
+import io
+from pathlib import Path
+import tempfile
+
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, Field
+import torch
+
+from mnist_lenet.inference import Predictor
+if __package__:
+    from .experiments import ExperimentRepository
+else:
+    from experiments import ExperimentRepository
+
+ROOT = Path(__file__).resolve().parents[1]
+MAX_BYTES = 2 * 1024 * 1024
+TEMP_DIR = ROOT / ".runtime/tmp"
+TEMP_DIR.mkdir(parents=True, exist_ok=True)
+tempfile.tempdir = str(TEMP_DIR)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    torch.set_num_threads(2)
+    app.state.predictor = Predictor(ROOT / "runs/lenet_mnist/config.yaml", ROOT / "runs/lenet_mnist/best_model.pth")
+    try:
+        yield
+    finally:
+        del app.state.predictor
+
+
+app = FastAPI(title="HDR LeNet inference", lifespan=lifespan)
+
+
+class Prediction(BaseModel):
+    prediction: int = Field(ge=0, le=9)
+    confidence: float = Field(ge=0, le=1)
+    probabilities: list[float] = Field(min_length=10, max_length=10)
+    modelId: str
+
+
+@app.get("/health")
+def health(request: Request):
+    if not getattr(request.app.state, "predictor", None):
+        raise HTTPException(503, "模型未加载")
+    return {"status": "UP", "modelLoaded": True, "modelId": "lenet-mnist-001"}
+
+
+@app.post("/predict", response_model=Prediction)
+def predict(request: Request, file: UploadFile = File(...)):
+    if file.content_type != "image/png":
+        raise HTTPException(400, "仅支持 PNG 图片")
+    content = file.file.read(MAX_BYTES + 1)
+    if len(content) > MAX_BYTES:
+        raise HTTPException(413, "图片不能超过 2 MB")
+    if not content:
+        raise HTTPException(400, "图片文件不能为空")
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            if image.format != "PNG":
+                raise ValueError("文件内容不是 PNG 图片")
+            if image.width > 4096 or image.height > 4096:
+                raise ValueError("图片宽高不能超过 4096 像素")
+            image.load()
+            return request.app.state.predictor.predict(image)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise HTTPException(400, "图片格式错误或文件已损坏") from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+experiments = ExperimentRepository(ROOT / "runs")
+
+
+@app.get("/experiments")
+def experiment_list():
+    return experiments.list()
+
+
+@app.get("/experiments/{experiment_id}")
+def experiment_detail(experiment_id: str):
+    return experiments.detail(experiment_id)
+
+
+@app.get("/models")
+def models(request: Request):
+    return experiments.models(request.app.state.predictor.checkpoint_path)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8000)

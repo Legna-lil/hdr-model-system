@@ -1,0 +1,23 @@
+data:
+  batch_size: 64
+  cache_dir: ./data/mnist
+  normalize_mean: 0.1387
+  normalize_std: 0.3881
+  num_workers: 0
+  test_batch_size: 256
+device: auto
+experiment:
+  name: lenet_mnist
+  output_dir: runs
+  seed: 42
+model:
+  dropout: 0.3
+  name: lenet
+  num_classes: 10
+training:
+  epochs: 50
+  lr: 0.001
+  optimizer: adam
+  scheduler:
+    type: none
+  weight_decay: 0.0

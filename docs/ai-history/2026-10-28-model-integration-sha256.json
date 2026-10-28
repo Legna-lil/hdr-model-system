@@ -1,0 +1,122 @@
+[
+  {
+    "path": ".gitignore",
+    "sha256": "AAF850032EBD5BA963AB779A087807F817E1BCB5D49350D2087F12F591CA82EF"
+  },
+  {
+    "path": "pyproject.toml",
+    "sha256": "613797A759B9ACB81D13E25DD4821B803C2D8412AFF2F0F33CD7033A9F0314C6"
+  },
+  {
+    "path": "README.md",
+    "sha256": "DAA76DD89F85CB765FA55463C6162323EB3B42757A97630C36CF0D3D4FB02CE7"
+  },
+  {
+    "path": "configs\\default.yaml",
+    "sha256": "C6383731E02D365484F7606D9EB1EC268BF8A8DF775571E049CF1CA7B4FEEA73"
+  },
+  {
+    "path": "data\\mnist\\test-00000-of-00001.parquet",
+    "sha256": "D49FCF556CE25B002B302E318CE4A11098BBFE5D4499C3F35D7C72297C52374B"
+  },
+  {
+    "path": "data\\mnist\\train-00000-of-00001.parquet",
+    "sha256": "F2C01285A9F89399335B00EE4E8D499DC4E46DB5E39C74903CE5618D895EB3BF"
+  },
+  {
+    "path": "runs\\lenet_mnist\\best_model.pth",
+    "sha256": "C0D793466A074C37E5072CB460A0F005EA1B24374EBE9232750B45F70B1CD6BF"
+  },
+  {
+    "path": "runs\\lenet_mnist\\config.yaml",
+    "sha256": "CE3BFB13CF95080C8B2B814CC93D70C4B91F9758274DD18499DF33E284FED82A"
+  },
+  {
+    "path": "runs\\lenet_mnist\\final_model.pth",
+    "sha256": "AC615E2421CA42D43D976628F642844385BFBE8E738CC5076F7A022F9025891C"
+  },
+  {
+    "path": "runs\\lenet_mnist\\history.csv",
+    "sha256": "814640D433DEA0B003ADF8B896C38D5CBB0E925E0FE14AE9F74286EA9FB350B5"
+  },
+  {
+    "path": "runs\\lenet_mnist\\history.json",
+    "sha256": "8D61B7166877311A1A8C337105D00406001BA1A58FE0B51A7B8CAFC195B473BF"
+  },
+  {
+    "path": "runs\\lenet_mnist\\checkpoints\\best.pth",
+    "sha256": "09DB79E7822D2E573D6AA6349FE2A83D742B3899A0ED89B70FAA636C578C0189"
+  },
+  {
+    "path": "runs\\lenet_mnist\\checkpoints\\last.pth",
+    "sha256": "D76A61B5B5DFE0225A952862D5AB94FB9BB467822ADE6B12D97536CDBF5213C1"
+  },
+  {
+    "path": "runs\\lenet_mnist\\figures\\curves.png",
+    "sha256": "57A523D2AEE83EC71220B17B5B5A23FD719D71587B2FD8500D7021D1A4F7DB8B"
+  },
+  {
+    "path": "scripts\\evalutate.py",
+    "sha256": "3D36943EDF8448DC8D7B1FACB6863A5B7BB9310FCCCDE33CB1E0E3E20F90466E"
+  },
+  {
+    "path": "scripts\\predict.py",
+    "sha256": "37C444D6790D5B30E2C7FB3E82A840F163D9FD1E1B79DE311708A13B055922A9"
+  },
+  {
+    "path": "scripts\\train.py",
+    "sha256": "F2FE53808A1B6C7588BB52483CD315E5E241372F66AC5C11C953D0DC5E7BD20A"
+  },
+  {
+    "path": "src\\mnist_lenet\\config.py",
+    "sha256": "FFD355DFC1EFFFFCC7FA6E090EA2886B3230B0B57B107EAA54F124EC1269EA64"
+  },
+  {
+    "path": "src\\mnist_lenet\\data.py",
+    "sha256": "88F6DEFDD5E9734492D742245190C416170CC0F34D736C87E714CD10F270116D"
+  },
+  {
+    "path": "src\\mnist_lenet\\metrics.py",
+    "sha256": "B3AC17009CFB946553BDB0A76B5EFFC754356DE85E0B568E6DDC9A59421289DB"
+  },
+  {
+    "path": "src\\mnist_lenet\\models.py",
+    "sha256": "2E42001D2A59F27E0D62486A37AC7D69C47CA128D8226485EF4373C24DA9C000"
+  },
+  {
+    "path": "src\\mnist_lenet\\trainer.py",
+    "sha256": "B3E11E7FEDFD517AEFBE2C6983A41B68834D460503E3010E1500E472A02B69AC"
+  },
+  {
+    "path": "src\\mnist_lenet\\utils.py",
+    "sha256": "BCCCB60525097D216809DF54995B21556AE0C575A01F48B1E26C901161FFAD31"
+  },
+  {
+    "path": "src\\mnist_lenet\\visualize.py",
+    "sha256": "F4D4F6EC5132110C49207DC30A4BEBD2F274717EFD788B9F9A2687186836FA3F"
+  },
+  {
+    "path": "src\\mnist_lenet\\__pycache__\\config.cpython-312.pyc",
+    "sha256": "C6C8490CD98BD3CF68646E3741594AD32C38FBE46D1668FCEA86B2E661B01C7E"
+  },
+  {
+    "path": "src\\mnist_lenet\\__pycache__\\data.cpython-312.pyc",
+    "sha256": "381E28C6C0354F2B246CC1EAD270A9B2415327095513E15146A46A8EBC05DA19"
+  },
+  {
+    "path": "src\\mnist_lenet\\__pycache__\\models.cpython-312.pyc",
+    "sha256": "DEF209BE11CF260B0BCA345BB24244E507ED8496F9AB750EFDB40797E087D226"
+  },
+  {
+    "path": "src\\mnist_lenet\\__pycache__\\trainer.cpython-312.pyc",
+    "sha256": "444A63072602B3FEE36337F583740F4316BC735FD16D77EA60B2F126CEFE17A7"
+  },
+  {
+    "path": "src\\mnist_lenet\\__pycache__\\utils.cpython-312.pyc",
+    "sha256": "EA1961D6D38958A19A28B57563FEC810D505996CE4E0C0E9E4A9B1E0F73C420C"
+  },
+  {
+    "path": "src\\mnist_lenet\\__pycache__\\visualize.cpython-312.pyc",
+    "sha256": "995A4350BB5F2C36F2767A9A944DD71F6E05969485A1CEA9BFFB08CECF590031"
+  }
+]

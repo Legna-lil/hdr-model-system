@@ -1,0 +1,74 @@
+package com.hdr.backend.service;
+
+import com.hdr.backend.dto.ExperimentData.*;
+import java.net.http.HttpClient;
+import java.net.http.HttpTimeoutException;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class ExperimentService {
+    private final RestClient client;
+
+    public ExperimentService(@Value("${model-service.base-url}") String baseUrl,
+                             @Value("${model-service.connect-timeout-ms:2000}") int connectTimeout,
+                             @Value("${model-service.read-timeout-ms:10000}") int readTimeout) {
+        var http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofMillis(connectTimeout)).build();
+        var factory = new JdkClientHttpRequestFactory(http);
+        factory.setReadTimeout(Duration.ofMillis(readTimeout));
+        client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+    }
+
+    private <T> T fetch(String path, Class<T> type) {
+        try {
+            T result = client.get().uri(path).retrieve().body(type);
+            if (result == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Python 实验接口返回空响应");
+            return result;
+        } catch (RestClientResponseException e) {
+            int code = e.getStatusCode().value();
+            if (code == 404) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "历史实验不存在");
+            if (code == 400 || code == 422) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实验 ID 不合法");
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Python 实验数据不可用，请检查配置与历史文件");
+        } catch (ResourceAccessException e) {
+            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException)
+                    throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "读取 Python 实验数据超时，请稍后重试");
+            }
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "无法连接 Python 服务，请确认 8000 服务已启动");
+        } catch (RestClientException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "无法解析 Python 实验接口响应");
+        }
+    }
+
+    public List<Task> tasks() { return Arrays.asList(fetch("/experiments", Task[].class)); }
+    public List<Model> models() { return Arrays.asList(fetch("/models", Model[].class)); }
+
+    public Task task(String id) {
+        // Preserve the original numeric ID 1 as an alias for the existing experiment.
+        if (id.matches("[0-9]+")) {
+            if (id.equals("0")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "任务 ID 必须为正整数或实验标识");
+            if (!id.equals("1")) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "历史实验不存在");
+            id = "lenet_mnist";
+        } else if (!id.matches("[A-Za-z][A-Za-z0-9_-]{0,63}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实验 ID 格式不合法");
+        }
+        return fetch("/experiments/" + id, Task.class);
+    }
+
+    public Dashboard dashboard() {
+        List<Task> tasks = tasks();
+        List<Model> models = models();
+        Task best = tasks.stream().filter(t -> t.bestAccuracy() != null)
+            .max(Comparator.comparing(Task::bestAccuracy)).orElse(null);
+        return new Dashboard(models.size(), models.stream().filter(Model::active).count(), tasks.size(),
+            best == null ? null : best.bestAccuracy(), best == null ? null : best.bestEpoch(), tasks);
+    }
+}
