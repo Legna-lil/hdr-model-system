@@ -31,6 +31,15 @@ class ExperimentApiTests {
         {"id":"lenet-mnist-001","name":"lenet","architecture":"lenet","active":true,
          "accuracy":92.5,"bestEpoch":2,"experimentId":"lenet_mnist","weights":[]}
         """;
+    static final String OPTIONS = """
+        {"datasets":[{"datasetId":"fixture_digits","name":"Fixture Digits","inputShape":[1,28,28],
+          "numClasses":10,"availability":"available"}],
+         "modelTypes":[{"modelType":"fixture_net","name":"Fixture Net","availability":"available"}],
+         "compatibility":[{"datasetId":"fixture_digits","modelType":"fixture_net","compatible":true,"reasons":[]}],
+         "defaults":{"datasetId":"fixture_digits","modelType":"fixture_net","epochs":7,"learningRate":0.02},
+         "constraints":{"epochs":{"type":"integer","min":1,"max":20}},
+         "optimizers":["sgd"],"schedulers":["none"],"onlineTrainingAvailable":false}
+        """;
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws Exception {
         python = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -38,7 +47,7 @@ class ExperimentApiTests {
         python.createContext("/", exchange -> {
             path.set(exchange.getRequestURI().getPath());
             if (delay.get()) try { Thread.sleep(700); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            String result = path.get().equals("/models") ? "[" + MODEL + "]" :
+            String result = path.get().equals("/training/options") ? OPTIONS : path.get().equals("/models") ? "[" + MODEL + "]" :
                 path.get().equals("/experiments") ? "[" + TASK + "]" : TASK;
             byte[] bytes = result.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -68,6 +77,16 @@ class ExperimentApiTests {
         assertThat(get("/training/tasks/0").statusCode()).isEqualTo(400);
         assertThat(get("/training/tasks/bad.id").statusCode()).isEqualTo(400);
     }
+    @Order(2) @Test void optionsComeFromPythonRatherThanJavaDefaults() throws Exception {
+        var response = get("/training/options");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"demo\":false", "fixture_digits", "fixture_net", "\"epochs\":7", "\"onlineTrainingAvailable\":false");
+        assertThat(path.get()).isEqualTo("/training/options");
+        try {
+            upstream.set(503);
+            assertThat(get("/training/options").statusCode()).isEqualTo(502);
+        } finally { upstream.set(200); }
+    }
     @Order(3) @Test void upstreamErrorsAndTimeoutDoNotReturnDemoData() throws Exception {
         try {
             upstream.set(404);
@@ -84,5 +103,8 @@ class ExperimentApiTests {
         var response = get("/training/tasks");
         assertThat(response.statusCode()).isEqualTo(503);
         assertThat(response.body()).contains("\"data\":null").doesNotContain("演示已完成");
+        var options = get("/training/options");
+        assertThat(options.statusCode()).isEqualTo(503);
+        assertThat(options.body()).contains("\"data\":null").doesNotContain("fixture_digits");
     }
 }

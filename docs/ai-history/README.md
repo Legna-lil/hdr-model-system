@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | 2026-10-28 | 第一阶段 PC 管理后台框架与本地联调 | [phase1-scaffold](2026-10-28-phase1-scaffold.md) |
 | 2026-10-28 | LeNet 整合、Conda/PyCharm 与阶段 C 真实历史接入 | [model-integration](2026-10-28-model-integration.md) |
+| 2026-10-29 | 阶段 D0：数据集/模型注册、统一训练配置与扩展指南 | [training-extensibility](2026-10-29-training-extensibility.md) |
 
 ## 记录内容要求
 

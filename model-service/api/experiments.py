@@ -9,9 +9,10 @@ from fastapi import HTTPException
 import yaml
 
 from mnist_lenet.config import load_config
+from mnist_lenet.training_config import config_values
 
 # Dataset comes from the existing ParquetMNIST training pipeline, not a guessed metric.
-EXPERIMENTS = {"lenet_mnist": {"dataset": "MNIST", "modelId": "lenet-mnist-001"}}
+EXPERIMENTS = {"lenet_mnist": {"dataset": "MNIST", "datasetId": "mnist", "modelId": "lenet-mnist-001"}}
 WEIGHTS = (("best_model.pth", "state_dict", "best"),
            ("final_model.pth", "state_dict", "final"),
            ("checkpoints/best.pth", "training_checkpoint", "checkpoint_best"),
@@ -89,7 +90,12 @@ class ExperimentRepository:
             parameters = {"dataset": data.get("dataset", EXPERIMENTS[experiment_id]["dataset"]),
                           "model": model.get("name"), "epochs": configured,
                           "batchSize": data.get("batch_size"), "learningRate": training.get("lr")}
-            return {"id": experiment_id, "name": cfg.get("experiment", {}).get("name") or experiment_id,
+            return {"experimentId": experiment_id,
+                    "datasetId": data.get("dataset_id", EXPERIMENTS[experiment_id].get("datasetId")),
+                    "datasetVersion": data.get("dataset_version"), "modelType": model.get("name"),
+                    "trainingConfig": config_values(cfg, legacy_dataset=EXPERIMENTS[experiment_id].get("datasetId")),
+                    "weightsMetadata": self.weight_info(directory),
+                    "id": experiment_id, "name": cfg.get("experiment", {}).get("name") or experiment_id,
                     "model": model.get("name"), "dataset": parameters["dataset"], "kind": "historical",
                     "status": "历史实验记录", "configuredEpochs": configured, "epochCount": len(epochs),
                     "progress": min(100, round(len(epochs) / configured * 100)) if configured else None,
@@ -105,7 +111,7 @@ class ExperimentRepository:
         for experiment_id in EXPERIMENTS:
             detail = self.detail(experiment_id)
             rows.append({key: value for key, value in detail.items()
-                         if key not in ("config", "metrics", "epochs", "loss", "accuracy", "weights", "logs")})
+                         if key not in ("config", "metrics", "epochs", "loss", "accuracy", "weights", "weightsMetadata", "logs")})
         return rows
 
     def models(self, active_checkpoint=None):

@@ -1,0 +1,216 @@
+# 新增手写数字数据集指南
+
+本指南对应阶段 D0 的实际代码。目前只正式实现 **MNIST + LeNet**，网页不能启动训练。EMNIST Digits 和下文的 `custom_digits` 均未接入、训练或验证；示例需要开发者准备真实数据并通过测试后再添加。本次没有下载新数据集。
+
+## 1. 实际扩展入口
+
+以下路径相对项目根目录 `D:\excellent_engineer\hdr-model-system`。
+
+| 文件 | 入口与职责 |
+| --- | --- |
+| `model-service/src/mnist_lenet/datasets.py` | `DATASETS`、`register_dataset(metadata, loader, default_data, split_files)`、`dataset_info()`、`dataset_catalog()`；注册描述、加载函数和本地文件 |
+| `model-service/src/mnist_lenet/data.py` | 原 `ParquetMNIST`、`build_transform()`、`_build_mnist_dataloaders()`；`build_dataloaders(cfg)` 按 `data.dataset_id` 分发 |
+| `model-service/src/mnist_lenet/models.py` | `register_model(name, capabilities=...)`、`build_model()`、`model_capabilities()`、`check_compatibility(dataset, model)` |
+| `model-service/configs/default.yaml` | 原默认配置，未修改；MNIST 注册的归一化和默认加载配置也从此读取 |
+| `model-service/src/mnist_lenet/training_config.py` | `training_options()`、`validate_options()`、`validate_training_config()`、`to_yaml_config()`；统一约束、扁平参数与原 YAML 适配 |
+| `model-service/scripts/train.py` | 保留 `--config`、`--set`、`--resume`；读取并校验配置后调用原加载器和 Trainer |
+| `model-service/api/main.py` | 只读 `GET /datasets`、`/model-types`、`/training/options` |
+| `backend/src/main/java/com/hdr/backend/service/ExperimentService.java` | `trainingOptions()` 查询 Python，不维护数据集或默认值副本 |
+| `backend/src/main/java/com/hdr/backend/dto/TrainingOptions.java` | 训练选项传输结构 |
+| `frontend/src/api/index.js` | `getTrainingOptions()` 请求 `/api/training/options` |
+| `frontend/src/views/Training.vue`、`src/utils/training-options.js` | 动态表单、兼容性与服务端约束校验 |
+
+数据流：Vue → Vite `/api` 代理 → Spring Boot `/api/training/options` → Python `/training/options`。新增同类灰度数字数据集通常只修改 Python，Java/Vue 不应再硬编码名称。新增契约字段时才同步 DTO 和展示。
+
+注册可用性仅检查声明的 split 文件是否存在，**不代表内容已验证**。查询不下载数据。修改注册后需重启自己启动的 Python。查询默认路径相对 model-service 根目录；CLI 自定义 cache_dir 沿用原加载器的当前工作目录语义，建议在 model-service 中运行。
+
+## 2. 数据文件和格式
+
+新增数据放 `model-service/data/<datasetId>/`，不覆盖 `data/mnist/` 或 `runs/lenet_mnist/`。记录来源、许可、真实版本及 train/test 划分，避免重复样本或书写者泄漏到测试集。
+
+复用 `ParquetMNIST` 的条件：
+
+- 两列 `image`、`label`；image 单元格为 `{'bytes': PNG字节, 'path': None}`，label 为整数。
+- 图片为 PIL `L` 灰度、28×28、前景亮背景暗。`build_transform()` 只做 ToTensor 和 Normalize，不负责方向、反色或缩放。
+- 标签 0–9，类别名称顺序与标签一致；检查损坏图片、空值、样本数、类别覆盖与分布。
+- 均值/标准差从训练集统计并固定，测试沿用同一规则，不从测试集调参。原 MNIST 的 0.1387/0.3881 必须保留。
+
+未来接 EMNIST Digits 需核实子集、方向（含转置/旋转）及标签定义，不能仅重命名文件。格式不同时在 `src/mnist_lenet/` 新建真实 Dataset/加载器，输出 `(image_tensor, label)`，通过测试后再注册。
+
+## 3. 完整最小示例：custom_digits（未来模板）
+
+准备并验证：
+
+```text
+model-service/data/custom_digits/train-00000-of-00001.parquet
+model-service/data/custom_digits/test-00000-of-00001.parquet
+```
+
+新建 `model-service/src/mnist_lenet/custom_data.py`（当前没有此文件）：
+
+```python
+from pathlib import Path
+from torch.utils.data import DataLoader
+from .data import ParquetMNIST, build_transform, TRAIN_FILE, TEST_FILE
+
+def build_custom_dataloaders(cfg):
+    data = cfg['data']
+    paths = [Path(data['cache_dir']) / name for name in (TRAIN_FILE, TEST_FILE)]
+    if not all(path.is_file() for path in paths):
+        raise FileNotFoundError('custom_digits train/test 文件不完整')
+    transform = build_transform(data['normalize_mean'], data['normalize_std'])
+    train, test = [ParquetMNIST(path, transform) for path in paths]
+    workers = data.get('num_workers', 0)
+    return (
+        DataLoader(train, batch_size=data['batch_size'], shuffle=True,
+                   num_workers=workers, pin_memory=workers > 0),
+        DataLoader(test, batch_size=data.get('test_batch_size', 256), shuffle=False,
+                   num_workers=workers, pin_memory=workers > 0),
+    )
+```
+
+在 `datasets.py` 原 MNIST 注册后追加下例。0.5/0.5 **仅用于展示接口，必须替换为实际训练集统计值**，不能视为已测数据：
+
+```python
+from .custom_data import build_custom_dataloaders
+
+custom_mean, custom_std = 0.5, 0.5  # 替换为实际统计值
+register_dataset(
+    metadata={
+        'datasetId': 'custom_digits', 'name': '自建手写数字',
+        'description': '填写真实来源、采集和预处理说明',
+        'taskType': 'digit_classification', 'inputShape': [1, 28, 28],
+        'numClasses': 10, 'classNames': [str(i) for i in range(10)],
+        'datasetVersion': None,  # 无可靠版本时留空
+        'normalization': {'mean': [custom_mean], 'std': [custom_std]},
+        'preprocessing': {'colorMode': 'L', 'pixelRange': [0, 1], 'foreground': 'bright'},
+        'supportedSplits': ['train', 'test'],
+    },
+    loader=build_custom_dataloaders,
+    default_data={
+        'cache_dir': './data/custom_digits', 'batch_size': 64,
+        'test_batch_size': 256, 'num_workers': 0,
+        'normalize_mean': custom_mean, 'normalize_std': custom_std,
+    },
+    split_files={'train': TRAIN_FILE, 'test': TEST_FILE},
+)
+```
+
+split_files 相对 cache_dir，由文件存在性计算 availability，不手填可用。当前 YAML/transform 适配单通道标量 normalize_mean/std；多通道需同时扩展这些适配，不能只改 inputShape。重复 datasetId 会报错。
+
+真实实现并测试后，重启 Python、刷新 Vue，数据集会自动出现在选项中；缺文件不可用，不兼容模型禁选。无需在 Java/Vue 添加 custom_digits。新模型也必须真实实现、注册 capabilities 并确保模块在启动时被导入。
+
+## 4. 统一配置和原训练 CLI
+
+统一字段：datasetId、modelType、epochs、batchSize、learningRate、optimizer、scheduler、seed、可选 experimentName。空实验名校验时归为 None；默认值来自原 YAML。
+
+当前输入政策：Epoch 1–1000、Batch Size 1–4096、LR 0.000001–1、seed 0–4294967295；整数拒绝布尔值和小数。实验名允许 1–64 位字母/数字/下划线/连字符，首位字母或数字。
+
+已有 Trainer 支持 adam/adamw/sgd 和 none/step/cosine，原 step_size=3、gamma=0.1 等默认值不变。未来加算法时同步 Trainer 实现、training_config.py 支持清单及实例化测试，仅增加名称不会实现算法。
+
+`to_yaml_config(values)` 返回复制并适配后的字典，不写文件或训练。完成上例后，在 model-service 的已激活 Conda 终端可生成**新配置**：
+
+```powershell
+conda activate D:\miniconda3\envs\hdr-model
+@'
+from pathlib import Path
+import yaml
+from mnist_lenet.training_config import training_options, to_yaml_config
+values = {**training_options()['defaults'], 'datasetId': 'custom_digits',
+          'modelType': 'lenet', 'experimentName': 'lenet_custom_digits_001'}
+cfg = to_yaml_config(values)
+with Path('configs/custom_digits.yaml').open('x', encoding='utf-8') as f:
+    yaml.safe_dump(cfg, f, allow_unicode=True)
+'@ | python -
+```
+
+`x` 模式防止覆盖。未来人工决定离线训练时可用原 CLI（**会真实训练，D0 没有执行**）：
+
+```powershell
+python scripts/train.py --config configs/custom_digits.yaml
+```
+
+必须使用唯一 experimentName，确认输出 `runs/<experimentName>` 不是旧实验，不能重用 lenet_mnist。未提供实验名时适配保留基础 YAML 的名称，正式运行前必须检查。
+
+原 `--set training.lr=... training.epochs=...` 和 `--resume ...` 保留；恢复 checkpoint 必须匹配架构、数据、预处理及状态。旧 YAML 无 dataset_id 时兼容为 mnist，新增配置必须写 data.dataset_id。CLI 按 cfg.data.cache_dir 检查本地数据，自定义完整目录不受默认目录缺失影响。原 MNIST 下载代码保留，但配置校验拒绝缺本地划分的组合；查询及本次测试不下载。
+
+## 5. 模型兼容与权重边界
+
+`check_compatibility()` 检查任务、通道、尺寸、类别、预处理、归一化是否合法及可用性。LeNet 当前单通道 28×28 十类：通道影响第一层卷积，尺寸影响卷积结果和展平形状，类别影响输出层及标签语义。
+
+不同数据集可有各自的有效归一化，但推理必须使用该次训练保存的配置。网页仍固定使用 MNIST best_model.pth 及原配置，增加训练选项不会切换预测权重。架构兼容不能证明旧权重在新数据上的准确率，必须独立评估，不能沿用 MNIST 的 99.13%。
+
+不兼容先检查转换和标签；确实需要不同输入/类别时，另行实现并测试新架构，用 `register_model(..., capabilities=...)` 注册，再扩展配置适配。不要修改原 LeNet 来迁就新数据而破坏旧权重。本阶段没有新增网络。
+
+## 6. 实验元信息
+
+沿用 `runs/<experimentId>/`。`api/experiments.py` 中 EXPERIMENTS 是允许读取的实验清单；新增真实完成且验证过的实验后显式登记 datasetId、展示名称、modelId，不扫描任意目录。
+
+详情标准字段为 experimentId、datasetId、datasetVersion、modelType、trainingConfig、metrics、weightsMetadata、status；原 id/config/weights 保留兼容。新配置写 data.dataset_id，有可靠版本再写 data.dataset_version。旧 lenet_mnist 仅在读取层补 datasetId，版本为空，不改原文件。缺失历史参数保持 null，不用默认值冒充历史。
+
+文件修改时间不是训练时间，四个权重文件不是四个架构。在线任务、动态切换、自动实验登记属于后续阶段。
+
+## 7. 验证与排查
+
+先核对文件哈希，完整遍历新数据检查解码、形状、标签和类别分布。准备上例数据后可运行：
+
+```powershell
+@'
+import io
+from pathlib import Path
+import pyarrow.parquet as pq
+from PIL import Image
+for split in ('train', 'test'):
+    path = Path('data/custom_digits') / f'{split}-00000-of-00001.parquet'
+    rows = pq.read_table(path).to_pydict()
+    assert len(rows['image']) == len(rows['label']) > 0
+    counts = [0] * 10
+    for image, label in zip(rows['image'], rows['label']):
+        assert type(label) is int and 0 <= label < 10
+        counts[label] += 1
+        with Image.open(io.BytesIO(image['bytes'])) as im:
+            im.load()
+            assert im.mode == 'L' and im.size == (28, 28)
+    assert all(counts), counts
+    print(split, len(rows['label']), counts)
+'@ | python -
+Get-FileHash data/custom_digits/*.parquet -Algorithm SHA256
+```
+
+在 `model-service/tests/` 新建 `test_custom_digits.py`（目前不存在），至少测试：注册信息、缺划分不可用且不下载、DataLoader 输出 [N,1,28,28]/标签0–9、归一化与配置一致、兼容/不兼容、重复 ID 拒绝、模型前向输出 [N,10]、API 包含新数据。小样本 fixture 放 `.runtime/tmp`，不覆盖原数据/实验；这些检查不需要训练。
+
+当前实际回归入口：
+
+```powershell
+# model-service，已有 Conda 环境
+python -m unittest discover -s tests -v
+python scripts/train.py --help
+# backend
+.\mvnw.cmd test
+# frontend
+node --test tests/training-options.test.js
+npm run build
+```
+
+按根 README 顺序启动 Python、Spring Boot、Vite 后：
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/datasets | ConvertTo-Json -Depth 10
+Invoke-RestMethod http://127.0.0.1:8000/model-types | ConvertTo-Json -Depth 10
+Invoke-RestMethod http://localhost:5173/api/training/options | ConvertTo-Json -Depth 10
+```
+
+访问 `http://localhost:5173/training` 检查新选项、兼容模型、默认值、非法输入及训练按钮禁用。停止自己启动的 Python 后重新加载，应显示错误，无假选项兜底。已有 `python scripts/verify_experiment_http.py` 可在三服务运行时回归 MNIST 历史与识别；添加实验后需相应更新它“当前仅一个实验”的断言。
+
+| 现象 | 排查 |
+| --- | --- |
+| 数据集不出现 | register_dataset 是否执行、模块是否导入、Python 是否重启；先看 /datasets，不改 Java/Vue 常量 |
+| unavailable | default_data.cache_dir、split_files 是否指向本地文件；存在仍需检查内容 |
+| 模型禁选 | compatibility.reasons，核对 CHW、任务、类别、预处理和可用性 |
+| 归一化不一致 | 同步新数据 normalization 与 default_data，不改 MNIST 参数 |
+| 形状/标签错误 | 核实灰度、尺寸、方向、映射；ToTensor 不修正数据语义 |
+| 无法连接 Python | Conda 解释器、8000 日志、MODEL_SERVICE_URL，不添加假默认值 |
+| 历史配置损坏 | scheduler 必须为包含 type 的对象，核对 JSON 长度与数值；API 受控报错，不改历史 |
+| CLI 覆盖风险 | 明确唯一 experimentName，检查 runs 目标，不重用 lenet_mnist |
+
+新增数据集或调整契约后，同步维护本指南、测试和 AI 历史。示例未在真实 custom_digits 上运行，不代表其内容或准确率已验证。

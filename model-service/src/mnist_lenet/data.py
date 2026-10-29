@@ -62,7 +62,7 @@ def build_transform(mean: float, std: float):
     ])
 
 
-def build_dataloaders(cfg: dict):
+def _build_mnist_dataloaders(cfg: dict):
     dcfg = cfg["data"]
     train_path, test_path = ensure_mnist_parquet(dcfg["cache_dir"])
 
@@ -80,3 +80,11 @@ def build_dataloaders(cfg: dict):
         num_workers=nw, pin_memory=(nw > 0),
     )
     return train_loader, test_loader
+
+
+def build_dataloaders(cfg: dict):
+    from .datasets import DATASETS
+    dataset_id = cfg["data"].get("dataset_id", "mnist")
+    if dataset_id not in DATASETS:
+        raise ValueError(f"未注册的数据集: {dataset_id}")
+    return DATASETS[dataset_id]["loader"](cfg)

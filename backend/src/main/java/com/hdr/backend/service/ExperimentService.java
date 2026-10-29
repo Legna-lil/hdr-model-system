@@ -1,6 +1,7 @@
 package com.hdr.backend.service;
 
 import com.hdr.backend.dto.ExperimentData.*;
+import com.hdr.backend.dto.TrainingOptions;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.net.SocketTimeoutException;
@@ -49,6 +50,7 @@ public class ExperimentService {
     }
 
     public List<Task> tasks() { return Arrays.asList(fetch("/experiments", Task[].class)); }
+    public TrainingOptions trainingOptions() { return fetch("/training/options", TrainingOptions.class); }
     public List<Model> models() { return Arrays.asList(fetch("/models", Model[].class)); }
 
     public Task task(String id) {

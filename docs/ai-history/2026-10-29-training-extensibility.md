@@ -1,0 +1,133 @@
+# 阶段 D0：多数据集与多模型扩展性重构
+
+日期：2026-10-29。任务依据为用户提供的阶段 D0 完整要求。
+
+## 目标与实施计划
+
+在保留 MNIST + LeNet 的推理、训练 CLI 和真实历史读取的前提下，建立 Python 权威的数据集/模型能力注册、兼容性判断及统一训练配置，提供只读选项，经 Spring Boot 交给 Vue 训练页；交付可照着操作的数据集扩展指南。不开启网页训练、不下载数据、不修改已有权重和历史、不改变 Conda 或依赖、不进行 Git 提交。
+
+开始时 `git status --short` 为空。8000、8080、5173 无监听。对 runs、data、configs 及两个 .gitignore 建立 SHA-256 基线，保存在本地可清理的 model-service/.runtime/d0-baseline.json。
+
+1. Python 注册与配置：新增 datasets.py、training_config.py，复用 data.py 的 MNIST 加载器、models.py 的模型注册及原 YAML。先新增测试并确认缺少功能，再实现并运行 Python 完整测试；使用 CLI --help 验证参数解析，不执行训练。
+2. 只读接口与页面：FastAPI 增加 /datasets、/model-types、/training/options；Spring Boot 复用 ExperimentService 的 HTTP 传输与异常机制，新增 DTO 和 /api/training/options；Vue 从接口获取默认值、范围及兼容关系。验证上游不可用不回退演示数据，前端构建通过。
+3. 回归与文档：核对历史标准字段适配、真实识别、本地三服务链路和训练页面。编写 docs/guides/adding-datasets.md，更新索引与公共指南链接，结束后清理本次服务并核对哈希和端口。
+
+设计选择：使用简单字典注册描述和加载函数，不增加插件框架；保留既有 YAML 嵌套结构，增加扁平训练参数的双向适配。训练兼容性只表示架构和数据管线匹配，不表示 MNIST 权重可用于其他数据集。旧实验通过显式登记补齐 datasetId，不推断 datasetVersion。
+
+## 执行记录
+
+以上三步已执行。下面记录本阶段实际修改与验证，不覆盖 2026-10-28 的旧记录。
+
+## 重构前的问题与实现
+
+原 Training.vue 写死 MNIST、LeNet/CNN/MLP 和 10 Epoch，但实际只实现 MNIST + LeNet，默认 YAML 为 50 Epoch。数据加载器直接使用 MNIST，模型已有构造器注册但没有可供页面读取的能力描述，Java/Vue 尚无统一训练选项查询。
+
+- 新 datasets.py 使用简单字典登记元信息、真实 loader、default_data 和 split_files。只正式登记 MNIST；输入 [1,28,28]、十类、train/test、灰度亮前景、归一化 0.1387/0.3881 与原配置一致，版本未记录为 null。availability 检查本地文件，不下载、不假设文件内容已验证。
+- data.py 保留原加载算法为 _build_mnist_dataloaders，公共 build_dataloaders 根据 dataset_id 分发。旧 YAML 没有该字段时仍按 MNIST；未登记 ID 明确报错。原加载器中的下载代码保留，但统一配置校验拒绝缺少本地划分的组合，本阶段没有触发下载。
+- models.py 在原 register_model 装饰器增加可选 capabilities，仅为已实现 LeNet 登记描述；未改网络层或权重。check_compatibility 检查任务、通道、尺寸、类别、预处理、归一化有效性及可用性。返回 inferenceNote 明确架构可训练不代表现有 MNIST 权重跨数据集的效果。
+- training_config.py 将原 YAML 适配为 datasetId/modelType/epochs/batchSize/learningRate/optimizer/scheduler/seed/experimentName。默认从原 YAML 读取，输入政策为 Epoch 1–1000、Batch 1–4096、LR 0.000001–1、seed 0–4294967295，优化器 adam/adamw/sgd，调度器 none/step/cosine；测试通过实例化原 Trainer 的实现核实支持清单，没有执行 fit。
+- validate_training_config 校验 CLI 配置和注册归一化/类别的一致性，按实际 cfg.data.cache_dir 检查本地数据。to_yaml_config 返回复制后的配置，不保存或启动任务；原 --config/--set/--resume 保留，增加可测试的 parse_args(argv=None)。没有重写 Trainer 或修改训练算法。
+- api/experiments.py 仅在读取层新增标准 experimentId、datasetId、datasetVersion、modelType、trainingConfig、weightsMetadata，保留旧字段。lenet_mnist 的 datasetId 来自显式登记，版本和缺失历史参数为 null；不修改 config.yaml/history/checkpoint。训练 CLI 的原 seed/scheduler 缺省值只在 CLI 校验时补齐，不冒充历史值。
+
+## 接口与前端
+
+| 层 | 新增或调整 |
+| --- | --- |
+| Python | GET /datasets、/model-types、/training/options，包含真实注册项、兼容关系、默认参数、约束、优化器、调度器，onlineTrainingAvailable=false |
+| Python 历史 | 原 /experiments 和详情增加标准元信息别名，旧字段与全部指标保留 |
+| Spring Boot | GET /api/training/options，经 ExperimentService 查询 Python，使用新 TrainingOptions DTO 和现有 code/message/demo/data，成功 demo=false |
+| Spring Boot 历史 | ExperimentData.Task 增加标准元信息传输字段，现有历史和模型接口保留 |
+| Vue | getTrainingOptions 封装 API，Training.vue 动态显示数据集、模型、真实默认值和约束；新增 optimizer/scheduler/seed/可选实验名，展示输入、类别、归一化和组合能力 |
+
+Java 不维护第二份数据集名称或默认配置，复用现有 HTTP/1.1、连接/读取超时和错误处理。Python 离线 503，超时及上游错误沿用原机制，无演示回退。Vue 的 compatibleModels/validateTrainingParams 用 API 约束限制组合和输入；加载、空数据、错误及重试复用 RemoteState/useRemote。启动训练始终禁用，校验通过也明确未创建或启动任务。
+
+## 主要文件与依赖
+
+新增：
+
+- model-service/src/mnist_lenet/datasets.py、training_config.py
+- model-service/tests/test_training_options.py
+- backend/src/main/java/com/hdr/backend/dto/TrainingOptions.java
+- frontend/src/utils/training-options.js、frontend/tests/training-options.test.js
+- docs/guides/adding-datasets.md、本记录
+
+修改：
+
+- model-service/src/mnist_lenet/data.py、models.py、scripts/train.py
+- model-service/api/main.py、experiments.py
+- backend/src/main/java/com/hdr/backend/controller/ManagementController.java
+- backend/src/main/java/com/hdr/backend/service/ExperimentService.java、dto/ExperimentData.java
+- backend/src/test/java/com/hdr/backend/ExperimentApiTests.java
+- frontend/src/views/Training.vue、src/api/index.js
+- docs/ai-history/README.md、根 README.md、AGENTS.md
+
+无新增 Python/npm/Maven 依赖；没有改动 pyproject.toml、package.json、锁文件、pom.xml 或 .gitignore，没有安装、删除、重建或升级 Conda。根 README 只增加公共训练选项状态和指南链接；AGENTS 只追加新增数据集/契约需同步指南与测试的规则。
+
+## 实际构建、测试与联调
+
+使用已有 D:\miniconda3\envs\hdr-model\python.exe、Java 21、项目内已有 Maven 缓存，未执行训练或全量 MNIST 重新评估。
+
+```powershell
+# model-service，实际使用上述 Conda 解释器
+python -m unittest discover -s tests -v
+python scripts/train.py --help
+# backend，验证环境使用项目内缓存
+$env:MAVEN_USER_HOME = "$PWD\target\local-maven"
+.\mvnw.cmd -o -B -ntp '-Dmaven.repo.local=target/local-maven/repository' '-DargLine=-Djdk.net.unixdomain.tmpdir=.' test
+# frontend
+node --test tests/training-options.test.js
+npm run build
+# 三个服务运行时，model-service
+python scripts/verify_experiment_http.py
+```
+
+| 检查 | 实际结果 |
+| --- | --- |
+| Python 完整测试（最终修复后） | 32 项，31 通过、1 跳过，0 failures/errors；原推理/API/历史回归全部通过 |
+| 跳过原因 | 既有符号链接逃逸用例因 Windows 不允许创建测试符号链接而跳过，没有修改系统权限 |
+| 训练选项测试 | 元信息、兼容/不兼容、参数边界、空实验名、未知组合、缺数据不可用、CLI 自定义路径/参数解析、实际 optimizer/scheduler 构建均通过 |
+| 可复用注册入口 | 仅在临时测试作用域登记 test_digits，验证 API/配置/loader 分发和重复 ID 拒绝；没有加入生产注册或训练新数据集 |
+| Java 编译和完整测试 | BUILD SUCCESS，12 项全部通过；含受控上游自定义名称/7 Epoch 的透传、上游错误及离线无假默认值，原预测与历史回归通过 |
+| 前端 | 2 项 Node 测试通过；npm run build 成功，仍有原大于 500 kB 包体积提示 |
+| CLI | train.py --help 正常退出并保留 --config/--set/--resume；没有执行 main 的训练流程 |
+| 三服务选项一致性 | 经 http://127.0.0.1:5173/api/training/options 获得的 data 与 Python /training/options 完全相等，demo=false；MNIST + LeNet，50/64/0.001/adam/none/42 |
+| 原真实历史与识别链路 | 原脚本逐项核对全部 50 Epoch 的五类指标一致，1 模型、4 权重，最佳 Test 99.13/Epoch22；真实样本 7 经 Vite→Java→Python 预测为 7 |
+| 浏览器 | 训练页动态显示 MNIST/LeNet 和 50 Epoch 等默认值、仅有 LeNet 选项；合法校验提示未创建任务，../invalid 实验名被阻止，启动按钮禁用 |
+| Python 离线 | 停止本次 Python 后完整链路返回 HTTP503、demo=false、data=null；浏览器刷新明确报无法连接 Python，隐藏表单并提供重试，不出现演示选项 |
+| 浏览器日志 | 检查未见意外 JavaScript error/warn；离线请求失败属于有意故障验证，不作为成功请求 |
+| 指南检查 | 4 个 Python 示例代码块通过 ast.parse，仅语法检查；custom_digits 示例未在真实数据上执行 |
+| 文件完整性 | 13 项基线（11 个 runs/data/configs 文件及两个 .gitignore）SHA-256 全部一致 |
+
+本阶段真实历史仍是原已保存数据，不是新的训练结果；数字 7 验证只是链路回归，不能作为自然手写准确率评估。Vue 的空列表和慢加载分支已实现，本轮没有在浏览器注入空注册表或延迟响应；参数单元测试覆盖无选项时不能通过校验。
+
+## 遇到的问题与修复
+
+先运行新测试确认缺少查询接口/注册模块/标准字段，Java 新接口未实现，前端缺少校验模块，然后实现并重跑。首次受限环境 FastAPI TestClient 停滞，通过原测试会话中断，改用允许本机线程/套接字访问的测试执行后完成；中断尝试没有算通过。既有 Matplotlib/Pyparsing 发出弃用警告，未因此升级用户环境。
+
+独立只读审查发现三个边界问题，先补测试复现再修复：
+
+1. CLI 错用默认目录可用性：dataset_info 支持传入实际 cache_dir，CLI 校验使用配置路径，API 查询仍使用注册默认路径。
+2. 可选空实验名不一致：Python 将空字符串归为 None，与网页一致。
+3. 损坏 scheduler 字符串导致 AttributeError：读取层明确要求对象并抛 ValueError，走原受控 503。历史缺少 seed/scheduler 时保持 null。
+
+最终完整 Python 测试在这些修复后重新运行通过。三服务浏览器/HTTP 联调在最终边界修复前完成；修复后通过 TestClient 回归原 API/真实推理和新增边界，没有为不变的正常路径重新启动常驻服务。
+
+## 进程记录与清理
+
+启动前及各自启动时确认目标端口空闲，使用原会话启动并记录 PID、创建时间、命令及全部子进程，快照共 10 个本次进程：
+
+| 服务 | 会话 | 包装 PID | 监听 PID | 启动命令 |
+| --- | --- | --- | --- | --- |
+| Python | 11927 | 2416 | 18504 | 已有 Conda python.exe api/main.py |
+| Java | 75762 | 17384 | 4684 | Maven spring-boot:run，已有缓存与 Java 临时路径参数 |
+| Vite | 40428 | 812 | 16376 | npm run dev -- --host 127.0.0.1 --strictPort |
+
+Python 先通过原会话 Ctrl+C 关闭以验证离线，再通过各自原会话关闭 Java/Vite。对照 PID、UTC 创建时间、启动命令确认快照进程全部退出，无需强制结束进程；没有停止用户程序。最终 remainingOwned=[]、listeners=[]，8000/8080/5173 均无监听。
+
+证据为项目内可清理产物：model-service/.runtime/d0-baseline.json、d0-python-red.log、d0-python-red2.log、d0-review-red.log、d0-python-tests.log、d0-options-http.json、d0-history-prediction-http.log、d0-options-offline.json、d0-processes.json、d0-cleanup.json、d0-integrity.json；backend/target/d0-java-red.log、d0-java-tests.log 和 surefire-reports；frontend/node_modules/.cache/d0-build.log。原 verify_experiment_http.py 仍使用其 stage-c 命名的本地结果 JSON，本次完整输出另保留在 d0-history-prediction-http.log，以免混淆验证时间。
+
+## 开发指南与后续边界
+
+[新增数据集指南](../guides/adding-datasets.md) 使用中文解释真实入口，提供未来 custom_digits 的加载器、注册、配置生成、数据完整性检查、测试与下拉显示验证步骤，并明确示例尚未实现。后续新增同类数据主要修改 Python 的新 loader、datasets.py 注册、独立配置及测试；模型能力和实验读取分别由 models.py、api/experiments.py 扩展。不应在 Java/Vue 复制数据集常量。
+
+当前仍无网页训练、在线任务调度、进度实时推送、动态模型切换、模型上传、数据库和真实用户权限；不宣称 EMNIST 已接入。建议下一阶段先确定训练任务状态/唯一实验目录和失败恢复契约，再实现任务持久化、受控后台执行及进度查询；保留当前只读选项为单一来源。跨数据集推理效果需另建验收集独立评估。

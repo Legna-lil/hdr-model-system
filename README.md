@@ -52,3 +52,5 @@ npm run build
 ~~~
 
 模型使用 runs/lenet_mnist/config.yaml 对应的归一化参数。网页手写表现应独立验收，不能直接套用 MNIST 测试准确率。开发与验证详情见 [AI 历史索引](docs/ai-history/README.md)。
+
+训练配置页通过 Python 注册信息获取数据集、模型能力、默认参数与兼容关系；当前只正式支持 MNIST + LeNet，在线训练尚未实现。团队扩展数据集请参阅 [数据集接入指南](docs/guides/adding-datasets.md)。

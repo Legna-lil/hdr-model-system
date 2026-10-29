@@ -8,3 +8,5 @@ export function predictDigit(file, signal) {
   form.append('file', file, 'digit.png')
   return http.post('/recognition/predict', form, { signal, timeout: 20000 })
 }
+
+export const getTrainingOptions = () => http.get('/training/options')

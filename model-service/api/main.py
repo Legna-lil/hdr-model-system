@@ -10,6 +10,9 @@ from pydantic import BaseModel, Field
 import torch
 
 from mnist_lenet.inference import Predictor
+from mnist_lenet.datasets import dataset_catalog
+from mnist_lenet.models import model_capabilities
+from mnist_lenet.training_config import training_options
 if __package__:
     from .experiments import ExperimentRepository
 else:
@@ -87,6 +90,21 @@ def experiment_detail(experiment_id: str):
 @app.get("/models")
 def models(request: Request):
     return experiments.models(request.app.state.predictor.checkpoint_path)
+
+
+@app.get("/datasets")
+def datasets():
+    return dataset_catalog()
+
+
+@app.get("/model-types")
+def model_types():
+    return model_capabilities()
+
+
+@app.get("/training/options")
+def options():
+    return training_options()
 
 
 if __name__ == "__main__":

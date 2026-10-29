@@ -16,6 +16,7 @@ public class ManagementController {
  @GetMapping("/dashboard/summary") public ApiResponse<?> dashboard() { return real(experiments.dashboard()); }
  @GetMapping("/models") public ApiResponse<?> models() { return real(experiments.models()); }
  @GetMapping("/training/tasks") public ApiResponse<?> tasks() { return real(experiments.tasks()); }
+ @GetMapping("/training/options") public ApiResponse<?> trainingOptions() { return new ApiResponse<>(200,"真实训练配置选项",false,experiments.trainingOptions()); }
  @GetMapping("/training/tasks/{id}") public ApiResponse<?> task(@PathVariable String id) { return real(experiments.task(id)); }
  @GetMapping("/users") public ApiResponse<?> users(@RequestParam(defaultValue="") String search) { if(search.length()>50) throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"搜索内容不能超过 50 字符"); return ApiResponse.ok(service.users(search.trim())); }
  @GetMapping("/statistics/summary") public ApiResponse<?> statistics() { return ApiResponse.ok(service.statistics()); }

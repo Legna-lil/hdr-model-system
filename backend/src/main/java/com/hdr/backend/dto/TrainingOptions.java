@@ -1,0 +1,20 @@
+package com.hdr.backend.dto;
+
+import java.util.List;
+import java.util.Map;
+
+/** Python is authoritative for identifiers, defaults, constraints and compatibility. */
+public record TrainingOptions(List<Dataset> datasets, List<ModelType> modelTypes,
+                              List<Compatibility> compatibility, Map<String, Object> defaults,
+                              Map<String, Map<String, Object>> constraints,
+                              List<String> optimizers, List<String> schedulers, boolean onlineTrainingAvailable) {
+    public record Dataset(String datasetId, String name, String description, String taskType,
+                          List<Integer> inputShape, Integer numClasses, List<String> classNames,
+                          Map<String, List<Double>> normalization, Map<String, Object> preprocessing,
+                          List<String> supportedSplits, String availability, String datasetVersion) {}
+    public record ModelType(String modelType, String name, String description, Integer inputChannels,
+                            List<Integer> inputSize, Integer numClasses, List<String> supportedTaskTypes,
+                            Map<String, Object> requiredPreprocessing, String availability) {}
+    public record Compatibility(String datasetId, String modelType, boolean compatible,
+                                List<String> reasons, String inferenceNote) {}
+}

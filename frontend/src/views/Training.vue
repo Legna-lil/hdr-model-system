@@ -1,8 +1,89 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-const form=ref(),params=reactive({dataset:'MNIST',model:'LeNet',epochs:10,batchSize:64,learningRate:0.001})
-const rules={dataset:[{required:true,message:'请选择数据集'}],model:[{required:true,message:'请选择模型'}],epochs:[{type:'integer',required:true,min:1,max:100,message:'Epoch 须为 1–100 的整数'}],batchSize:[{type:'integer',required:true,min:1,max:1024,message:'Batch Size 须为 1–1024 的整数'}],learningRate:[{type:'number',required:true,min:0.000001,max:1,message:'Learning Rate 范围为 0.000001–1'}]}
-async function validate(){try{await form.value.validate();ElMessage.info('参数校验通过；训练服务尚未接入，未创建或启动任务。')}catch{ElMessage.warning('请检查训练参数')}}
+import RemoteState from '../components/RemoteState.vue'
+import { useRemote } from '../composables/useRemote'
+import { getTrainingOptions } from '../api'
+import { compatibleModels, validateTrainingParams } from '../utils/training-options'
+
+const { data, loading, error, reload } = useRemote(getTrainingOptions)
+const form = ref()
+const params = reactive({})
+const compatible = computed(() => compatibleModels(data.value, params.datasetId))
+const selectedDataset = computed(() => data.value?.datasets.find(d => d.datasetId === params.datasetId))
+const empty = computed(() => !!data.value && (!data.value.datasets.length || !data.value.modelTypes.length))
+const numericFields = [
+  { key: 'epochs', label: 'Epoch' }, { key: 'batchSize', label: 'Batch Size' },
+  { key: 'learningRate', label: 'Learning Rate' }, { key: 'seed', label: '随机种子' },
+]
+const rules = computed(() => Object.fromEntries(
+  ['datasetId', 'modelType', 'optimizer', 'scheduler', ...Object.keys(data.value?.constraints || {})].map(key => [key, [{
+    validator: (_rule, _value, callback) => {
+      const message = validateTrainingParams(params, data.value)[key]
+      callback(message ? new Error(message) : undefined)
+    }, trigger: 'change',
+  }]]),
+))
+watch(data, options => {
+  if (options) {
+    Object.assign(params, options.defaults)
+    form.value?.clearValidate()
+  }
+})
+function changeDataset() {
+  if (!compatible.value.some(m => m.modelType === params.modelType)) params.modelType = compatible.value[0]?.modelType ?? ''
+  form.value?.clearValidate()
+}
+async function validate() {
+  try {
+    await form.value.validate()
+    ElMessage.info('参数校验通过；在线训练尚未实现，未创建或启动任务。')
+  } catch { ElMessage.warning('请检查训练参数') }
+}
 </script>
-<template><div class="two-columns"><section class="panel"><h3>训练参数配置</h3><p class="muted">配置下一次实验的基础参数</p><el-form ref="form" :model="params" :rules="rules" label-position="top"><el-form-item label="数据集" prop="dataset"><el-select v-model="params.dataset"><el-option label="MNIST（预留）" value="MNIST"/></el-select></el-form-item><el-form-item label="模型类型" prop="model"><el-select v-model="params.model"><el-option v-for="m in ['LeNet','CNN','MLP']" :key="m" :value="m" :label="m"/></el-select></el-form-item><el-form-item label="Epoch" prop="epochs"><el-input-number v-model="params.epochs" :min="1" :max="100" :precision="0"/></el-form-item><el-form-item label="Batch Size" prop="batchSize"><el-input-number v-model="params.batchSize" :min="1" :max="1024" :precision="0"/></el-form-item><el-form-item label="Learning Rate" prop="learningRate"><el-input-number v-model="params.learningRate" :min="0.000001" :max="1" :step="0.001" :precision="6"/></el-form-item><el-button type="primary" @click="validate">校验参数</el-button><el-button disabled>启动训练（未接入）</el-button></el-form></section><section class="panel"><h3>实验说明</h3><p>本阶段只校验参数，不执行数据下载、训练或模型保存。</p><el-alert title="Python 训练服务待接入" type="warning" :closable="false"/><p class="muted">后续将由 Spring Boot 创建任务，并交由 Python 服务执行训练。当前参数仅保存在页面内存，刷新后恢复默认值。</p></section></div></template>
+
+<template>
+  <RemoteState :loading="loading" :error="error" :empty="empty" @retry="reload">
+    <div v-if="data && !empty" class="two-columns">
+      <section class="panel">
+        <h3>训练参数配置</h3>
+        <p class="muted">注册信息、默认值与约束由 Python 提供；当前仅校验配置。</p>
+        <el-form ref="form" :model="params" :rules="rules" label-position="top">
+          <el-form-item label="数据集" prop="datasetId">
+            <el-select v-model="params.datasetId" @change="changeDataset">
+              <el-option v-for="d in data.datasets" :key="d.datasetId" :label="d.name + (d.availability === 'available' ? '' : '（本地数据不可用）')" :value="d.datasetId" :disabled="d.availability !== 'available'" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="模型类型" prop="modelType">
+            <el-select v-model="params.modelType">
+              <el-option v-for="m in data.modelTypes" :key="m.modelType" :label="m.name" :value="m.modelType" :disabled="!compatible.some(item => item.modelType === m.modelType)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-for="field in numericFields" :key="field.key" :label="field.label" :prop="field.key">
+            <el-input-number v-model="params[field.key]" :min="data.constraints[field.key].min" :max="data.constraints[field.key].max" :precision="data.constraints[field.key].type === 'integer' ? 0 : 6" :step="field.key === 'learningRate' ? 0.001 : 1" />
+          </el-form-item>
+          <el-form-item label="优化器" prop="optimizer"><el-select v-model="params.optimizer"><el-option v-for="o in data.optimizers" :key="o" :label="o" :value="o" /></el-select></el-form-item>
+          <el-form-item label="学习率调度器" prop="scheduler"><el-select v-model="params.scheduler"><el-option v-for="s in data.schedulers" :key="s" :label="s" :value="s" /></el-select></el-form-item>
+          <el-form-item label="实验名称（可选）" prop="experimentName"><el-input v-model="params.experimentName" :maxlength="data.constraints.experimentName.maxLength" /></el-form-item>
+          <el-button type="primary" :disabled="!compatible.length" @click="validate">校验参数</el-button>
+          <el-button disabled>启动训练（未实现）</el-button>
+        </el-form>
+      </section>
+      <section class="panel">
+        <h3>当前训练能力</h3>
+        <el-alert title="在线训练尚未实现" type="warning" :closable="false" />
+        <p>本页面不会下载数据、创建任务、训练或保存模型。参数仅保存在页面内存，刷新后恢复服务端默认值。</p>
+        <template v-if="selectedDataset">
+          <p><strong>{{ selectedDataset.name }}</strong> · {{ selectedDataset.description }}</p>
+          <p>输入：{{ selectedDataset.inputShape.join(' × ') }}（C × H × W）</p>
+          <p>类别：{{ selectedDataset.numClasses }} · {{ selectedDataset.classNames.join(', ') }}</p>
+          <p>归一化：mean={{ selectedDataset.normalization.mean.join(', ') }}，std={{ selectedDataset.normalization.std.join(', ') }}</p>
+          <p>划分：{{ selectedDataset.supportedSplits.join(' / ') }}；版本：{{ selectedDataset.datasetVersion ?? '未记录' }}</p>
+          <p>可用组合：{{ compatible.map(m => `${selectedDataset.name} + ${m.name}`).join('、') || '暂无可用组合' }}</p>
+          <p v-for="pair in data.compatibility.filter(p => p.datasetId === params.datasetId && !p.compatible)" :key="pair.modelType" class="muted">{{ pair.modelType }}：{{ pair.reasons.join('、') }}</p>
+        </template>
+        <p class="muted">架构兼容只表示可以构建训练组合。MNIST 权重的表现不能直接推及其他数据集，跨数据集需要独立评估。</p>
+      </section>
+    </div>
+  </RemoteState>
+</template>

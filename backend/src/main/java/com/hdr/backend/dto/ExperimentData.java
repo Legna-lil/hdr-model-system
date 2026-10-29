@@ -12,7 +12,9 @@ public final class ExperimentData {
                        Integer configuredEpochs, int epochCount, Integer progress, Double bestAccuracy, Integer bestEpoch,
                        Parameters parameters, Map<String, Object> config, List<EpochMetric> metrics,
                        List<Integer> epochs, List<Double> loss, List<Double> accuracy, List<String> logs,
-                       List<Weight> weights, String trainedAt) {}
+                       List<Weight> weights, String trainedAt, String experimentId, String datasetId,
+                       String datasetVersion, String modelType, Map<String, Object> trainingConfig,
+                       List<Weight> weightsMetadata) {}
     public record Model(String id, String name, String architecture, String version, String trainedAt,
                         Double accuracy, Integer bestEpoch, String experimentId, String weightType,
                         String metricSource, boolean active, List<Weight> weights) {}
