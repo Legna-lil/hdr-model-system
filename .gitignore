@@ -5,3 +5,6 @@
 **/*.egg-info/
 model-service/.cache/
 model-service/.runtime/
+
+# Local SQLite database files
+backend/data/

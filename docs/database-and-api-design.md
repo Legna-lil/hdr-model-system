@@ -1,0 +1,180 @@
+# 数据库与接口设计方案（与当前实现一致）
+
+修订说明：2026-11-04 起本文档与仓库当前实现保持一致。数据库引擎为本地 SQLite（经 IntelliJ IDEA 内置的 SQLite 驱动能力访问），不再描述 MySQL 方案；尚未实现的接口与校验规则单独标注为「规划」，不混入现状描述。
+
+## 1. 背景与结论
+
+- 数据库使用本地 SQLite 单文件，通过 `org.xerial:sqlite-jdbc`（版本由 Spring Boot 4.1.2 BOM 管理，当前 3.53.4.0）访问，不需要独立数据库服务；IntelliJ IDEA 的 Database 工具窗口可直接打开数据库文件浏览。
+- 数据库只保留三张表：`sys_user`（用户）、`model`（模型）、`recognition_record`（识别记录）。
+- 训练任务与训练指标沿用现有 `runs/<实验名>/` 目录通过文件承载；审计日志计划使用追加式日志文件，尚未实现。
+- 旧版演示 `users` 表已由初始化脚本自动删除；当前 `sys_user` 无预置种子数据，账号由注册接口创建。
+- 字段取值使用应用层校验，不写数据库 CHECK 或 ENUM 约束；新增模型结构或数据集时只改代码里的注册表，不改表结构。
+
+## 2. 存储与初始化
+
+- 数据库文件：`backend/data/hdr-users.db`（该目录已加入 Git 忽略）。
+- 数据源在 `com.hdr.backend.config.DatabaseConfig` 中创建，使用 `org.sqlite.SQLiteDataSource`，并在连接层开启外键强制（`PRAGMA foreign_keys=ON`）。
+- 每次应用启动都会执行 `classpath:schema.sql`（`spring.sql.init.mode=always`），脚本全部幂等（`IF NOT EXISTS`），重复启动不会重复建表。
+- `schema.sql` 中包含 `DROP TABLE IF EXISTS users`，用于清理旧版演示表，属一次性迁移语句。
+
+## 3. 设计原则
+
+- 主键统一使用 `INTEGER PRIMARY KEY AUTOINCREMENT`。
+- 时间字段使用 `DATETIME`，默认 `CURRENT_TIMESTAMP`；SQLite 不支持 `ON UPDATE CURRENT_TIMESTAMP`，`updated_at` 由写接口在应用层维护（当前尚无写接口）。
+- 可变、半结构化数据（十类概率、训练配置、指标）使用 `TEXT` 存 JSON 或由文件承载。
+- `sys_user`、`model` 采用软删除（`deleted` 0/1），保留历史引用；`recognition_record` 只追加、不删除。
+- 唯一性与引用完整性由数据库约束保证（UNIQUE、FOREIGN KEY、NOT NULL）；取值是否合法由应用层校验保证。
+
+## 4. 数据库表设计
+
+以下 DDL 与 `backend/src/main/resources/schema.sql` 一致。
+
+### 4.1 用户表 sys_user
+
+```sql
+CREATE TABLE IF NOT EXISTS sys_user (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    username             VARCHAR(32) NOT NULL,
+    password_hash        VARCHAR(100) NOT NULL,
+    nickname             VARCHAR(32) NULL,
+    role                 VARCHAR(16) NOT NULL DEFAULT 'USER',
+    status               INTEGER NOT NULL DEFAULT 1,
+    active_model_id      INTEGER NULL,
+    active_model_version INTEGER NOT NULL DEFAULT 0,
+    last_login_at        DATETIME NULL,
+    created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted              INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT uk_username UNIQUE (username),
+    CONSTRAINT fk_user_active_model FOREIGN KEY (active_model_id) REFERENCES model (id)
+);
+```
+
+字段说明：
+
+- `password_hash`：BCrypt 摘要；注册接口已实现，密码由服务层用 BCrypt 摘要后存储，明文不落库。
+- `active_model_id`：当前用户绑定的活跃模型，外键 `model.id`；游客或未绑定用户为空，切换接口尚未实现。
+- `active_model_version`：切换活跃模型时的乐观锁版本号，切换时校验并自增（切换接口尚未实现）。
+- `role` 取值 `USER`/`ADMIN`，`status` 取值 1 启用 / 0 禁用，`deleted` 取值 0 未删 / 1 已删。
+- 现有查询只返回 `deleted = 0` 的行。
+
+### 4.2 模型表 model
+
+```sql
+CREATE TABLE IF NOT EXISTS model (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          VARCHAR(64) NOT NULL,
+    version       VARCHAR(32) NOT NULL,
+    architecture  VARCHAR(32) NOT NULL,
+    dataset_id    VARCHAR(32) NOT NULL,
+    status        VARCHAR(16) NOT NULL DEFAULT 'DRAFT',
+    weights_path  VARCHAR(255) NULL,
+    checksum      VARCHAR(64) NULL,
+    created_by    INTEGER NOT NULL,
+    created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted       INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT uk_model_version UNIQUE (name, version),
+    CONSTRAINT fk_model_creator FOREIGN KEY (created_by) REFERENCES sys_user (id)
+);
+```
+
+字段说明：
+
+- 模型表为「引用表」，完整训练配置与指标仍从 `runs/` 目录读取；`weights_path` 只存权重文件的相对路径。
+- `(name, version)` 唯一，防止同模型同版本重复登记。
+- 登记接口尚未实现，当前表无数据。
+
+### 4.3 识别记录表 recognition_record
+
+```sql
+CREATE TABLE IF NOT EXISTS recognition_record (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NULL,
+    model_id        INTEGER NOT NULL,
+    client_type     VARCHAR(16) NOT NULL,
+    predicted_digit INTEGER NOT NULL,
+    confidence      NUMERIC NOT NULL,
+    probabilities   TEXT NULL,
+    latency_ms      INTEGER NOT NULL,
+    success         INTEGER NOT NULL DEFAULT 1,
+    error_code      VARCHAR(32) NULL,
+    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_rec_user FOREIGN KEY (user_id) REFERENCES sys_user (id),
+    CONSTRAINT fk_rec_model FOREIGN KEY (model_id) REFERENCES model (id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_time ON recognition_record (user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_model_time ON recognition_record (model_id, created_at);
+```
+
+字段说明：
+
+- `model_id` 外键指向模型表，保证识别记录可以回溯「实际使用哪个模型」。
+- `probabilities` 为 JSON 数组文本，固定 10 个元素，按 0–9 顺序，数值和约等于 1。
+- 写入与查询接口尚未实现，当前表无数据。
+
+## 5. 文件承载的数据
+
+### 训练任务与训练指标
+
+沿用现有 `runs/<experiment_name>/` 目录，不单独建表：
+
+- `config.yaml`：训练任务参数（数据、模型结构、Epoch、Batch、学习率等）。
+- `history.json`：每轮训练/测试 loss、acc、学习率。
+- `checkpoints/`：最近与最佳检查点。
+- `best_model.pth`、`final_model.pth`：权重。
+
+`experiment_name` 全局唯一，同时作为目录名；任务状态由目录内容与状态文件推断。模型服务只读这些文件，新增训练任务只需新建目录，登记为模型时再写入模型表（登记接口尚未实现）。
+
+### 审计日志
+
+计划使用 `logs/audit.log` 追加式 JSON Lines，每条包含操作人、动作、目标类型、目标 id、详情、IP、发生时间。只追加、不修改，默认保留 180 天。**尚未实现。**
+
+## 6. 已实现接口
+
+Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message, demo, data}`：
+
+| 接口 | 说明 | 主要落点 | demo |
+| --- | --- | --- | --- |
+| `GET /api/health` | 服务健康状态 | — | false |
+| `GET /api/dashboard/summary` | 概览：模型数、活跃数、任务数、最优准确率与轮次 | 汇总 Python `/experiments`、`/models` | false |
+| `GET /api/models` | 模型列表 | Python `/models`（文件指标） | false |
+| `GET /api/training/tasks` | 训练任务列表 | Python `/experiments`（runs/ 目录） | false |
+| `GET /api/training/tasks/{id}` | 任务详情，id 规则见第 7 节 | Python `/experiments/{id}` | false |
+| `GET /api/training/options` | 训练配置选项 | Python `/training/options`（注册表） | false |
+| `GET /api/users` | 用户列表与用户名搜索 | sys_user | false |
+| `POST /api/auth/register` | 用户注册 | sys_user | false |
+| `POST /api/auth/login` | 登录并返回 JWT | sys_user | false |
+| `GET /api/statistics/summary` | 识别统计图表（演示数据） | Java 内置演示数据 | true |
+| `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
+
+模型服务（FastAPI，仅 Spring Boot 内部调用，127.0.0.1:8000）：
+
+- `GET /health`、`POST /predict`、`GET /experiments`、`GET /experiments/{experiment_id}`、`GET /models`、`GET /datasets`、`GET /model-types`、`GET /training/options`，全部为只读文件与注册表能力；训练执行接口不保留。
+
+## 7. 校验与错误规则（已实现）
+
+- 响应统一为 `{code, message, demo, data}`；当前仅 `GET /api/statistics/summary` 返回 `demo=true`。
+- `GET /api/users`：`search` 超过 50 字符返回 400；查询去除首尾空格，按用户名忽略大小写包含匹配；只返回 `deleted = 0` 的行。
+- `POST /api/auth/register`：`username` 匹配 `^[A-Za-z0-9_]{3,32}$`（否则 400），`password` 6–64 位（否则 400），`nickname` 不超过 32 字符（否则 400）；用户名重复返回 409；成功返回 `{id, username, nickname, role, status, createdAt}`。
+- `POST /api/auth/login`：用户名不存在或密码错误返回 401（统一提示）；`status=0` 返回 403；成功返回 `{token, tokenType:"Bearer", user:{id, username, nickname, role}}`，JWT 为 HS256、有效期默认 24 小时（`app.jwt.expiration-hours`），当前只签发、不做接口鉴权拦截。
+- `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
+- `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
+- 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。
+
+## 8. 尚未实现（规划）
+
+以下内容目前没有对应实现，开发时以本节为方向，落地后移入上文并同步校验规则：
+
+- `sys_user` 管理写路径：启停用户 `PATCH /api/users/{id}/status`、切换活跃模型 `POST /api/users/{id}/active-model`（乐观锁，冲突返回 409）。
+- `model` 登记与管理：`POST /api/models`（按 `weights_path` 计算 SHA-256 `checksum`）、`GET /api/models/{id}`、`PATCH /api/models/{id}/status`。
+- `recognition_record` 写入与查询：识别成功/失败时落库、`GET /api/recognition/records` 分页查询。
+- 审计日志文件。
+- 以下取值规则待上述写接口落地后在 Spring Boot 校验层实现：`status` 0/1；`model.status` DRAFT/PUBLISHED/DISABLED/ARCHIVED；`architecture` 注册表（当前 LENET、CNN）；`dataset_id` 注册表（当前 MNIST）；`client_type` WEB/ANDROID/GUEST；`predicted_digit` 0–9；`confidence` 0.0000–1.0000；`probabilities` 10 个元素、0–9 顺序、和约等于 1；`client_type = GUEST` 时 `user_id` 为空；`success = 0` 时 `error_code` 必填、`success = 1` 时为空。
+
+## 9. 后续约定
+
+- 本文与当前实现保持一致；数据库结构或接口发生变更时，应同步更新本文并在 `docs/ai-history/` 追加工作记录。
+- 新增数据集或模型结构时，更新应用层注册表与对应测试，参见 `docs/guides/adding-datasets.md`。
+- 需求说明书第 5 章与本文不一致处以本文为准。

@@ -3,7 +3,7 @@ A software system combining hand-written digit recognition with model management
 
 ## 本地开发
 
-项目包含 Vue 管理后台、Spring Boot API，以及基于现有 LeNet 权重的 Python 推理服务。数字识别调用真实模型；训练监控、模型信息及概览相关指标读取真实本地实验文件，用户与识别统计仍使用明确标注的演示数据。未接入在线训练、模型切换、数据库或登录权限。
+项目包含 Vue 管理后台、Spring Boot API，以及基于现有 LeNet 权重的 Python 推理服务。数字识别调用真实模型；训练监控、模型信息及概览相关指标读取真实本地实验文件，用户读取本地 SQLite 数据库，识别统计仍使用明确标注的演示数据。已提供注册/登录接口（签发 JWT），未接入在线训练、模型切换或接口鉴权拦截。
 
 - frontend/：Vue 3、Vite、JavaScript、Element Plus、ECharts。
 - backend/：Java 21、Spring Boot 4.1.2、Maven Wrapper。
@@ -37,6 +37,8 @@ npm run dev
 ~~~
 
 访问 http://localhost:5173/recognition；健康检查分别为 http://127.0.0.1:8000/health 和 http://localhost:8080/api/health。前端只调用 Spring Boot，由其转发图片至 Python。可通过环境变量 MODEL_SERVICE_URL 修改 Python 服务地址，默认 http://127.0.0.1:8000。
+
+后端首次启动会自动按 docs/database-and-api-design.md 初始化 sys_user、model、recognition_record 三张表（SQLite 等价结构），数据库文件位于 backend/data/hdr-users.db（该目录已加入 Git 忽略）。可在 IntelliJ IDEA 的 Database 工具窗口用 SQLite 驱动直接打开该文件查看数据。
 
 若特定 Windows 环境运行 Java 时出现回环套接字错误，可在 IDEA 的 VM options 添加 -Djdk.net.unixdomain.tmpdir=.，Working directory 设为 backend。
 
