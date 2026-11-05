@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
 import DataChart from '../components/DataChart.vue'
+import TrainingJobs from '../components/TrainingJobs.vue'
 
 const { data, loading, error, reload } = useRemote(api.tasks)
 const selected = ref(null), selectedId = ref(null), detailError = ref(''), detailLoading = ref(false)
@@ -49,6 +50,7 @@ const display = value => value === null || value === undefined ? '未记录' : v
 </script>
 
 <template>
+  <TrainingJobs />
   <RemoteState :loading="loading" :error="error" :empty="data?.length === 0" @retry="refresh">
     <section class="panel">
       <div class="panel-head"><h3>历史实验记录</h3><el-tag>真实实验文件 · 只读</el-tag></div>

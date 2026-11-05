@@ -2,11 +2,13 @@
 from contextlib import asynccontextmanager
 import io
 from pathlib import Path
+import threading
+import os
 import tempfile
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 import torch
 
 from mnist_lenet.inference import Predictor
@@ -15,10 +17,14 @@ from mnist_lenet.models import model_capabilities
 from mnist_lenet.training_config import training_options
 if __package__:
     from .experiments import ExperimentRepository
+    from .training_jobs import JobManager
 else:
     from experiments import ExperimentRepository
+    from training_jobs import JobManager
 
 ROOT = Path(__file__).resolve().parents[1]
+JOBS_ROOT = Path(os.environ.get('HDR_TRAINING_ROOT', ROOT / 'runs/online'))
+jobs_lock = threading.Lock()
 MAX_BYTES = 2 * 1024 * 1024
 TEMP_DIR = ROOT / ".runtime/tmp"
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -29,9 +35,12 @@ tempfile.tempdir = str(TEMP_DIR)
 async def lifespan(app: FastAPI):
     torch.set_num_threads(2)
     app.state.predictor = Predictor(ROOT / "runs/lenet_mnist/config.yaml", ROOT / "runs/lenet_mnist/best_model.pth")
+    app.state.jobs = None
     try:
         yield
     finally:
+        if app.state.jobs is not None:
+            app.state.jobs.close()
         del app.state.predictor
 
 
@@ -74,7 +83,7 @@ def predict(request: Request, file: UploadFile = File(...)):
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
 
-experiments = ExperimentRepository(ROOT / "runs")
+experiments = ExperimentRepository(ROOT / "runs", online_root=JOBS_ROOT)
 
 
 @app.get("/experiments")
@@ -105,6 +114,40 @@ def model_types():
 @app.get("/training/options")
 def options():
     return training_options()
+
+
+def jobs(request: Request):
+    with jobs_lock:
+        if request.app.state.jobs is None:
+            request.app.state.jobs = JobManager(JOBS_ROOT)
+        return request.app.state.jobs
+
+
+class TrainingRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    parameters: dict
+    ownerId: int = Field(gt=0)
+    ownerName: str = Field(min_length=1, max_length=32)
+
+
+@app.post('/training/jobs', status_code=202)
+def start_training(body: TrainingRequest, request: Request):
+    return jobs(request).create(body.parameters, body.ownerId, body.ownerName)
+
+
+@app.get('/training/jobs')
+def training_jobs(request: Request):
+    return jobs(request).list()
+
+
+@app.get('/training/jobs/{identifier}')
+def training_job(identifier: str, request: Request):
+    return jobs(request).get(identifier)
+
+
+@app.post('/training/jobs/{identifier}/cancel')
+def cancel_training(identifier: str, request: Request):
+    return jobs(request).cancel(identifier)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ package com.hdr.backend.service;
 
 import com.hdr.backend.dto.ExperimentData.*;
 import com.hdr.backend.dto.TrainingOptions;
+import com.hdr.backend.dto.AuthData.AuthUserInfo;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.net.SocketTimeoutException;
@@ -49,11 +50,15 @@ public class ExperimentService {
         }
     }
 
-    public List<Task> tasks() { return Arrays.asList(fetch("/experiments", Task[].class)); }
+    private boolean visible(Long ownerId, AuthUserInfo user) {
+        return ownerId == null || "ADMIN".equals(user.role()) || Objects.equals(ownerId,user.id());
+    }
+    public List<Task> tasks(AuthUserInfo user) { return Arrays.stream(fetch("/experiments", Task[].class))
+        .filter(task -> visible(task.ownerId(),user) && (!"online".equals(task.kind()) || task.ownerId()!=null || "ADMIN".equals(user.role()))).toList(); }
     public TrainingOptions trainingOptions() { return fetch("/training/options", TrainingOptions.class); }
-    public List<Model> models() { return Arrays.asList(fetch("/models", Model[].class)); }
+    public List<Model> models(AuthUserInfo user) { return Arrays.stream(fetch("/models", Model[].class)).filter(model -> visible(model.ownerId(),user)).toList(); }
 
-    public Task task(String id) {
+    public Task task(String id, AuthUserInfo user) {
         // Preserve the original numeric ID 1 as an alias for the existing experiment.
         if (id.matches("[0-9]+")) {
             if (id.equals("0")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "任务 ID 必须为正整数或实验标识");
@@ -62,12 +67,15 @@ public class ExperimentService {
         } else if (!id.matches("[A-Za-z][A-Za-z0-9_-]{0,63}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实验 ID 格式不合法");
         }
-        return fetch("/experiments/" + id, Task.class);
+        Task task = fetch("/experiments/" + id, Task.class);
+        if (!visible(task.ownerId(),user) || ("online".equals(task.kind()) && task.ownerId()==null && !"ADMIN".equals(user.role())))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能访问自己的在线实验");
+        return task;
     }
 
-    public Dashboard dashboard() {
-        List<Task> tasks = tasks();
-        List<Model> models = models();
+    public Dashboard dashboard(AuthUserInfo user) {
+        List<Task> tasks = tasks(user);
+        List<Model> models = models(user);
         Task best = tasks.stream().filter(t -> t.bestAccuracy() != null)
             .max(Comparator.comparing(Task::bestAccuracy)).orElse(null);
         return new Dashboard(models.size(), models.stream().filter(Model::active).count(), tasks.size(),

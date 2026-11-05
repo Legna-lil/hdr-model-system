@@ -14,10 +14,10 @@ public final class ExperimentData {
                        List<Integer> epochs, List<Double> loss, List<Double> accuracy, List<String> logs,
                        List<Weight> weights, String trainedAt, String experimentId, String datasetId,
                        String datasetVersion, String modelType, Map<String, Object> trainingConfig,
-                       List<Weight> weightsMetadata) {}
+                       List<Weight> weightsMetadata, Long ownerId) {}
     public record Model(String id, String name, String architecture, String version, String trainedAt,
                         Double accuracy, Integer bestEpoch, String experimentId, String weightType,
-                        String metricSource, boolean active, List<Weight> weights) {}
+                        String metricSource, boolean active, List<Weight> weights, Long ownerId) {}
     public record Dashboard(int modelCount, long activeModels, int trainingTasks, Double bestAccuracy,
                             Integer bestEpoch, List<Task> recentTasks) {}
 }

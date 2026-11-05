@@ -24,7 +24,7 @@ class ExperimentApiTests(unittest.TestCase):
     def test_real_list_detail_and_model_match_files(self):
         response = self.client.get("/experiments")
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual([row["id"] for row in response.json()], ["lenet_mnist"])
+        self.assertIn("lenet_mnist", [row["id"] for row in response.json()])
         detail = self.client.get("/experiments/lenet_mnist").json()
         original = json.loads((ROOT / "runs/lenet_mnist/history.json").read_text(encoding="utf-8"))
         self.assertEqual(detail["epochCount"], len(original["epoch"]))
@@ -39,8 +39,7 @@ class ExperimentApiTests(unittest.TestCase):
                 self.assertEqual(row[actual], original[source][i])
         models = self.client.get("/models")
         self.assertEqual(models.status_code, 200)
-        self.assertEqual(len(models.json()), 1)
-        model = models.json()[0]
+        model = next(model for model in models.json() if model['id'] == 'lenet-mnist-001')
         self.assertEqual(model["id"], self.client.get("/health").json()["modelId"])
         self.assertTrue(model["active"])
         self.assertIsNone(model["version"])

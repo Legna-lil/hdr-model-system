@@ -75,7 +75,7 @@ conda activate D:\miniconda3\envs\hdr-model
 python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 ~~~
 
-GET /health 仅在固定权重成功加载后返回健康状态。POST /predict 使用 multipart/form-data 的 file 字段接收 PNG（最大 2 MB、宽高不超过 4096），返回 prediction、confidence、10 类 probabilities 和 modelId。没有在线训练或动态模型切换接口。
+GET /health 仅在固定权重成功加载后返回健康状态。POST /predict 使用 multipart/form-data 的 file 字段接收 PNG（最大 2 MB、宽高不超过 4096），返回 prediction、confidence、10 类 probabilities 和 modelId。支持下述在线训练接口；动态模型切换尚未实现。
 
 配置与权重固定读取 runs/lenet_mnist/config.yaml 和 best_model.pth，使用 CPU、model.eval() 和 torch.inference_mode()。支持白底深色数字、黑底白色数字、透明背景，按前景裁剪、保持宽高比缩至最长边 20，再居中至 28×28，并沿用配置中的 mean=0.1387、std=0.3881。该预处理与原 CLI 的强制 20×20 缩放不同，网页效果须独立验证。
 
@@ -89,8 +89,16 @@ verify_model.py 使用本地完整 MNIST 测试集、原数据变换和原权重
 
 ## 只读实验信息接口
 
-GET /experiments、GET /experiments/{experimentId}、GET /models 读取已登记的 runs/lenet_mnist 实验，展示完整历史指标、配置与权重元信息，不加载训练 checkpoint、不启动训练、不支持任意本地路径。
+GET /experiments、GET /experiments/{experimentId}、GET /models 读取已登记的 runs/lenet_mnist 实验及 runs/online 下成功完成的在线任务，展示完整历史指标、配置与权重元信息，不加载训练 checkpoint、不启动训练、不支持任意本地路径。
 
 历史指标由 history.json 计算，准确率为 0–100；缺失可选指标返回 null，必需配置/历史缺失或损坏返回 503。模型版本与训练时间未记录时为 null，文件修改时间单独展示。MNIST 数据集标识来自现有 ParquetMNIST 训练管线。模型列表把 best、final 与训练 checkpoint 归为同一实验模型，实际活跃权重通过当前 Predictor 的加载路径确定。
 
 在三个本地服务均启动后，可运行 python scripts/verify_experiment_http.py，逐条比对历史文件与经过 Spring Boot、Vite 的 JSON，并回归真实数字预测。
+
+## 在线训练
+
+POST /training/jobs 接收 parameters、ownerId、ownerName；GET /training/jobs 与 GET /training/jobs/{id} 查询，POST /training/jobs/{id}/cancel 请求取消。身份由 Spring Boot 认证后填写；Python 服务仅绑定回环地址，不对外暴露，不能作为独立鉴权入口。
+
+单进程单训练线程，忙时409，不排队。在线任务复用原 Trainer，使用 CPU、本地已登记数据，不下载数据；完整 Epoch 后保存真实指标，批次间检查取消。任务状态为 QUEUED / RUNNING / CANCELLING / SUCCEEDED / CANCELLED / FAILED，服务重启后未完成任务标记失败，不自动续训。日志和状态持久化于 runs/online/train_<UUID>/，成功产物含配置、history、权重与 checkpoint。任务名仅展示，不作为文件路径。默认50轮，初次建议1轮。
+
+使用现有 Conda 环境启动 python main.py，或 python -m uvicorn api.main:app --host 127.0.0.1 --port 8000。必须单 worker，不使用 reload；目录锁防止多个服务管理同一训练目录。训练结束不会自动加载新模型，原 best_model.pth 继续推理。运行产物按需备份，不应全部提交 Git；本次没有修改忽略规则。

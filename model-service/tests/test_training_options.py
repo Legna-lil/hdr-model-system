@@ -30,7 +30,7 @@ class TrainingOptionsTests(unittest.TestCase):
         self.assertEqual(dataset['normalization'], {'mean': [0.1387], 'std': [0.3881]})
         self.assertEqual(options['modelTypes'][0]['modelType'], 'lenet')
         self.assertTrue(options['compatibility'][0]['compatible'])
-        self.assertFalse(options['onlineTrainingAvailable'])
+        self.assertTrue(options['onlineTrainingAvailable'])
         self.assertEqual(options['defaults']['epochs'], cfg['training']['epochs'])
         self.assertEqual(options['defaults']['learningRate'], cfg['training']['lr'])
         self.assertEqual(options['optimizers'], ['adam', 'adamw', 'sgd'])

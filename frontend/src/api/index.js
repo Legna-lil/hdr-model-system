@@ -24,3 +24,7 @@ export function predictDigit(file, signal) {
 export const getTrainingOptions = () => http.get('/training/options')
 export const getCurrentUser = () => http.get('/auth/me')
 export const changePassword = data => http.post('/auth/password', data)
+export const createTrainingJob = parameters => http.post('/training/jobs', parameters)
+export const getTrainingJobs = () => http.get('/training/jobs')
+export const getTrainingJob = id => http.get('/training/jobs/' + encodeURIComponent(id))
+export const cancelTrainingJob = id => http.post('/training/jobs/' + encodeURIComponent(id) + '/cancel')

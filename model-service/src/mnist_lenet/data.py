@@ -64,7 +64,12 @@ def build_transform(mean: float, std: float):
 
 def _build_mnist_dataloaders(cfg: dict):
     dcfg = cfg["data"]
-    train_path, test_path = ensure_mnist_parquet(dcfg["cache_dir"])
+    if dcfg.get("allow_download", True):
+        train_path, test_path = ensure_mnist_parquet(dcfg["cache_dir"])
+    else:
+        train_path, test_path = (Path(dcfg["cache_dir"]) / name for name in (TRAIN_FILE, TEST_FILE))
+        if not train_path.is_file() or not test_path.is_file():
+            raise FileNotFoundError("本地 MNIST 划分文件不完整，在线训练不自动下载")
 
     tf = build_transform(dcfg["normalize_mean"], dcfg["normalize_std"])
     train_ds = ParquetMNIST(train_path, transform=tf)

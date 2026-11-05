@@ -1,13 +1,16 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 import RemoteState from '../components/RemoteState.vue'
 import { useRemote } from '../composables/useRemote'
-import { getTrainingOptions } from '../api'
+import { getTrainingOptions, createTrainingJob } from '../api'
 import { compatibleModels, validateTrainingParams } from '../utils/training-options'
 
 const { data, loading, error, reload } = useRemote(getTrainingOptions)
 const form = ref()
+const router = useRouter()
+const submitting = ref(false)
 const params = reactive({})
 const compatible = computed(() => compatibleModels(data.value, params.datasetId))
 const selectedDataset = computed(() => data.value?.datasets.find(d => d.datasetId === params.datasetId))
@@ -37,8 +40,19 @@ function changeDataset() {
 async function validate() {
   try {
     await form.value.validate()
-    ElMessage.info('参数校验通过；在线训练尚未实现，未创建或启动任务。')
+    ElMessage.info('参数校验通过，可提交真实训练任务。')
   } catch { ElMessage.warning('请检查训练参数') }
+}
+async function submit() {
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    try { await form.value.validate() } catch { ElMessage.warning('请检查训练参数'); return }
+    const job = await createTrainingJob({ ...params })
+    ElMessage.success('训练任务已接收，请在监控页查看实际状态')
+    router.push({ path:'/monitor', query:{job:job.id} })
+  } catch (error) { ElMessage.error(error.message) }
+  finally { submitting.value = false }
 }
 </script>
 
@@ -47,8 +61,8 @@ async function validate() {
     <div v-if="data && !empty" class="two-columns">
       <section class="panel">
         <h3>训练参数配置</h3>
-        <p class="muted">注册信息、默认值与约束由 Python 提供；当前仅校验配置。</p>
-        <el-form ref="form" :model="params" :rules="rules" label-position="top">
+        <p class="muted">注册信息、默认值与约束由 Python 提供，提交后进行真实本地训练。</p>
+        <el-form ref="form" :model="params" :rules="rules" label-position="top" :disabled="submitting">
           <el-form-item label="数据集" prop="datasetId">
             <el-select v-model="params.datasetId" @change="changeDataset">
               <el-option v-for="d in data.datasets" :key="d.datasetId" :label="d.name + (d.availability === 'available' ? '' : '（本地数据不可用）')" :value="d.datasetId" :disabled="d.availability !== 'available'" />
@@ -66,13 +80,14 @@ async function validate() {
           <el-form-item label="学习率调度器" prop="scheduler"><el-select v-model="params.scheduler"><el-option v-for="s in data.schedulers" :key="s" :label="s" :value="s" /></el-select></el-form-item>
           <el-form-item label="实验名称（可选）" prop="experimentName"><el-input v-model="params.experimentName" :maxlength="data.constraints.experimentName.maxLength" /></el-form-item>
           <el-button type="primary" :disabled="!compatible.length" @click="validate">校验参数</el-button>
-          <el-button disabled>启动训练（未实现）</el-button>
+          <el-button type="success" :loading="submitting" :disabled="!compatible.length || !data.onlineTrainingAvailable" @click="submit">启动训练</el-button>
         </el-form>
       </section>
       <section class="panel">
         <h3>当前训练能力</h3>
-        <el-alert title="在线训练尚未实现" type="warning" :closable="false" />
-        <p>本页面不会下载数据、创建任务、训练或保存模型。参数仅保存在页面内存，刷新后恢复服务端默认值。</p>
+        <el-alert title="真实训练 · 本机 CPU 单任务运行" type="info" :closable="false" />
+        <p>提交后读取已有本地数据并保存新模型，监控页每 2 秒刷新状态、曲线与日志。运行期间可申请取消；不自动下载数据或切换当前识别模型。</p>
+        <p class="muted">实验名称用于展示，系统生成独立任务目录，重复名称不会覆盖原模型。训练可能持续数分钟，请按需要设置 Epoch。</p>
         <template v-if="selectedDataset">
           <p><strong>{{ selectedDataset.name }}</strong> · {{ selectedDataset.description }}</p>
           <p>输入：{{ selectedDataset.inputShape.join(' × ') }}（C × H × W）</p>

@@ -10,7 +10,7 @@ import pyarrow.parquet as pq
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "http://127.0.0.1:5173/api"
+BASE = os.environ.get('HDR_API_BASE', "http://127.0.0.1:5173/api").rstrip('/')
 
 
 def auth_headers():
@@ -32,7 +32,7 @@ def main():
     history = json.loads((ROOT / "runs/lenet_mnist/history.json").read_text(encoding="utf-8"))
     status, tasks = get("/training/tasks")
     assert status == 200 and tasks["demo"] is False
-    assert tasks["data"][0]["id"] == "lenet_mnist"
+    assert any(task['id'] == 'lenet_mnist' for task in tasks['data'])
     status, detail = get("/training/tasks/lenet_mnist")
     assert status == 200 and detail["demo"] is False
     data = detail["data"]
@@ -46,15 +46,14 @@ def main():
     assert data["bestEpoch"] == history["epoch"][history["test_acc"].index(best)]
     status, models = get("/models")
     assert status == 200 and models["demo"] is False
-    assert len(models["data"]) == 1
-    model = models["data"][0]
+    model = next(model for model in models['data'] if model['id'] == 'lenet-mnist-001')
     assert model["active"] and model["accuracy"] == best
     assert len(model["weights"]) == 4
     assert [w["fileName"] for w in model["weights"] if w["active"]] == ["best_model.pth"]
     status, dashboard = get("/dashboard/summary")
     assert status == 200 and dashboard["demo"] is False
-    assert dashboard["data"]["modelCount"] == 1 and dashboard["data"]["trainingTasks"] == len(tasks["data"])
-    assert dashboard["data"]["bestAccuracy"] == best
+    assert dashboard["data"]["modelCount"] == len(models['data']) and dashboard["data"]["trainingTasks"] == len(tasks["data"])
+    assert dashboard["data"]["bestAccuracy"] == max(task['bestAccuracy'] for task in tasks['data'] if task['bestAccuracy'] is not None)
     assert "recognitions" not in dashboard["data"]
     assert get("/statistics/summary")[1]["demo"] is True
     assert get("/training/tasks/1")[1]["data"]["id"] == "lenet_mnist"

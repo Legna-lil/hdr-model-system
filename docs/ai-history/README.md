@@ -12,6 +12,7 @@
 
 | 日期 | 任务 | 记录 |
 | --- | --- | --- |
+| 2026-11-05 | 真实在线训练、任务监控/取消、模型登记与归属隔离 | [online-training](2026-11-05-online-training.md) |
 | 2026-10-28 | 第一阶段 PC 管理后台框架与本地联调 | [phase1-scaffold](2026-10-28-phase1-scaffold.md) |
 | 2026-10-28 | LeNet 整合、Conda/PyCharm 与阶段 C 真实历史接入 | [model-integration](2026-10-28-model-integration.md) |
 | 2026-10-29 | 阶段 D0：数据集/模型注册、统一训练配置与扩展指南 | [training-extensibility](2026-10-29-training-extensibility.md) |

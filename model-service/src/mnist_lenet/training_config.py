@@ -41,7 +41,7 @@ def validate_options(values: dict, *, cache_dir=None):
                 raise ValueError("experimentName 仅允许 1–64 位字母、数字、下划线和连字符，以字母或数字开头")
             continue
         correct_type = type(value) is int if constraint["type"] == "integer" else type(value) in (int, float)
-        if not correct_type or not math.isfinite(value) or not constraint["min"] <= value <= constraint["max"]:
+        if not correct_type or not constraint["min"] <= value <= constraint["max"] or not math.isfinite(value):
             raise ValueError(f"{field} 必须为 {constraint['min']}–{constraint['max']} 的 {constraint['type']}")
     if values.get("optimizer") not in OPTIMIZERS:
         raise ValueError("不支持的 optimizer")
@@ -99,4 +99,4 @@ def training_options():
     return {"datasets": datasets, "modelTypes": models,
             "compatibility": [check_compatibility(d, m) for d in datasets for m in models],
             "defaults": config_values(load_config(DEFAULT_CONFIG)), "constraints": copy.deepcopy(CONSTRAINTS),
-            "optimizers": list(OPTIMIZERS), "schedulers": list(SCHEDULERS), "onlineTrainingAvailable": False}
+            "optimizers": list(OPTIMIZERS), "schedulers": list(SCHEDULERS), "onlineTrainingAvailable": True}

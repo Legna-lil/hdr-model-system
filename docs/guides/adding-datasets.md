@@ -1,6 +1,6 @@
 # 新增手写数字数据集指南
 
-本指南对应阶段 D0 的实际代码。目前只正式实现 **MNIST + LeNet**，网页不能启动训练。EMNIST Digits 和下文的 `custom_digits` 均未接入、训练或验证；示例需要开发者准备真实数据并通过测试后再添加。本次没有下载新数据集。
+本指南对应阶段 D0 的实际代码。目前只正式实现 **MNIST + LeNet**，网页已支持 CPU 单任务在线训练（本地数据、禁止自动下载）。EMNIST Digits 和下文的 `custom_digits` 均未接入、训练或验证；示例需要开发者准备真实数据并通过测试后再添加。本次没有下载新数据集。
 
 ## 1. 实际扩展入口
 
@@ -148,7 +148,7 @@ python scripts/train.py --config configs/custom_digits.yaml
 
 详情标准字段为 experimentId、datasetId、datasetVersion、modelType、trainingConfig、metrics、weightsMetadata、status；原 id/config/weights 保留兼容。新配置写 data.dataset_id，有可靠版本再写 data.dataset_version。旧 lenet_mnist 仅在读取层补 datasetId，版本为空，不改原文件。缺失历史参数保持 null，不用默认值冒充历史。
 
-文件修改时间不是训练时间，四个权重文件不是四个架构。在线任务、动态切换、自动实验登记属于后续阶段。
+文件修改时间不是训练时间，四个权重文件不是四个架构。在线任务成功后自动登记实验与模型，保存在 runs/online/train_<UUID>/；动态切换仍属于后续阶段。
 
 ## 7. 验证与排查
 
@@ -208,7 +208,7 @@ $env:HDR_API_TOKEN = $login.data.token
 # Remove-Item Env:HDR_API_TOKEN
 ```
 
-访问 `http://localhost:5173/training` 检查新选项、兼容模型、默认值、非法输入及训练按钮禁用。停止自己启动的 Python 后重新加载，应显示错误，无假选项兜底。已有 `python scripts/verify_experiment_http.py` 可在三服务运行时回归 MNIST 历史与识别；添加实验后需相应更新它“当前仅一个实验”的断言。
+访问 `http://localhost:5173/training` 检查新选项、兼容模型、默认值、非法输入及真实训练提交（先用1轮验证，勿覆盖旧实验）。停止自己启动的 Python 后重新加载，应显示错误，无假选项兜底。已有 `python scripts/verify_experiment_http.py` 可在三服务运行时回归 MNIST 历史与识别；脚本按实验 ID 校验原 MNIST 历史，支持新增在线模型；可用 HDR_API_BASE 指定隔离测试地址。
 
 | 现象 | 排查 |
 | --- | --- |

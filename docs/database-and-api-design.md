@@ -125,7 +125,7 @@ CREATE INDEX IF NOT EXISTS idx_model_time ON recognition_record (model_id, creat
 - `checkpoints/`：最近与最佳检查点。
 - `best_model.pth`、`final_model.pth`：权重。
 
-`experiment_name` 全局唯一，同时作为目录名；任务状态由目录内容与状态文件推断。模型服务只读这些文件，新增训练任务只需新建目录，登记为模型时再写入模型表（登记接口尚未实现）。
+原历史实验保持只读。在线训练独立保存到 `runs/online/train_<UUID>/`，目录 ID 由服务生成，用户填写的 experimentName 仅为展示名称；state.json 持久化状态、提交者、参数、时间和真实 Epoch 指标。成功后由模型服务加入实验/模型元信息，不写入 SQLite model 表，也不自动激活；失败或取消的任务保留状态与已产生文件，不作为完成模型。
 
 ### 审计日志
 
@@ -143,6 +143,10 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `GET /api/training/tasks` | 训练任务列表 | Python `/experiments`（runs/ 目录） | false |
 | `GET /api/training/tasks/{id}` | 任务详情，id 规则见第 7 节 | Python `/experiments/{id}` | false |
 | `GET /api/training/options` | 训练配置选项 | Python `/training/options`（注册表） | false |
+| `POST /api/training/jobs` | 提交真实训练，HTTP202 表示已接收 | Python 单任务训练管理器 | false |
+| `GET /api/training/jobs` | 查询有权查看的在线任务 | state.json | false |
+| `GET /api/training/jobs/{id}` | 在线任务配置、指标、日志与状态 | state.json | false |
+| `POST /api/training/jobs/{id}/cancel` | 申请取消，不伪造立即停止 | Python 训练管理器 | false |
 | `GET /api/users` | 用户列表与用户名搜索 | sys_user | false |
 | `POST /api/auth/register` | 用户注册 | sys_user | false |
 | `POST /api/auth/login` | 登录并返回 JWT | sys_user | false |
@@ -153,7 +157,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 
 模型服务（FastAPI，仅 Spring Boot 内部调用，127.0.0.1:8000）：
 
-- `GET /health`、`POST /predict`、`GET /experiments`、`GET /experiments/{experiment_id}`、`GET /models`、`GET /datasets`、`GET /model-types`、`GET /training/options`，全部为只读文件与注册表能力；训练执行接口不保留。
+- 原 `GET /health`、`POST /predict`、`GET /experiments`、实验详情、`GET /models`、`GET /datasets`、`GET /model-types`、`GET /training/options` 保留。新增 `POST/GET /training/jobs`、`GET /training/jobs/{id}`、`POST /training/jobs/{id}/cancel`。Python 接口是本机受信任的内部接口，浏览器通过 Java 的 JWT/归属校验访问，不应暴露到外网。
 
 ## 7. 校验与错误规则（已实现）
 
@@ -166,6 +170,10 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - `POST /api/auth/password`：请求 `{oldPassword,newPassword}`，操作对象只能是 JWT 验证后的当前用户，不接受目标用户 ID。原密码错误、新密码不合法或与原密码相同返回 400；未登录或旧 token 失效返回 401；并发更新时旧哈希已变化返回 409。成功返回 code=200、demo=false、data=null，并要求重新登录。只更新 password_hash 与 updated_at，不改变昵称、角色或其他账号。
 - JWT 增加 credential 标记，使用签名密钥对当前用户 ID 和 BCrypt 哈希生成 HMAC 标记，token 不包含原密码或 BCrypt 哈希。每次鉴权对照当前密码状态，改密后该账号全部旧 token 失效；升级前不含标记的旧 token 需重新登录。此机制不等于通用 token 撤销列表。
 - 请求体为空或 JSON 损坏返回 400，Content-Type 不支持返回通用 415 提示，不再把认证错误提示为图片上传错误。
+- 在线训练参数沿用 `/training/options` 的统一契约，Java 保留原始 JSON 数字类型交由 Python 校验，拒绝额外字段、无效类型/范围和未支持组合。ownerId/ownerName 只从 Java 当前身份取得，浏览器不能指定。仅使用已有本地数据，不下载新数据集。
+- 在线任务 ID 为 `train_` 加32位十六进制 UUID，非法 ID 400，不存在404；并发训练或终态任务取消返回409。状态为 QUEUED/RUNNING/CANCELLING/SUCCEEDED/FAILED/CANCELLED，取消后保留最后完整 Epoch，不伪造100%或准确率。提交返回 HTTP202、统一响应 code=200，表示已接收，最终成功必须看状态。
+- 普通用户仅能列出、读取和取消自己的在线任务，越权详情/取消403；ADMIN 可管理全部。成功在线实验与模型的列表、详情、概览也执行归属过滤，避免从历史接口绕过；原 lenet_mnist 等无 owner 的历史实验共享只读。
+- Python 不可用或任务请求超时返回明确503，不回退演示数据。提交超时意味着结果不确定，应先刷新任务列表再决定是否重试。进度按完整 Epoch 计算，前端每2秒轮询。
 - `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
 - `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
 - 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。

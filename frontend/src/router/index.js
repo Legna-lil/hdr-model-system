@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import AdminLayout from '../layouts/AdminLayout.vue'
+const AdminLayout = () => import('../layouts/AdminLayout.vue')
 import { watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { auth } from '../stores/auth.js'

@@ -20,16 +20,41 @@ WEIGHTS = (("best_model.pth", "state_dict", "best"),
 
 
 class ExperimentRepository:
-    def __init__(self, runs_root: Path):
+    def __init__(self, runs_root: Path, online_root=None):
         self.root = Path(runs_root).resolve()
+        self.online_root = Path(online_root or self.root / 'online').resolve()
+
+    def catalog(self):
+        catalog = {key: {**value, 'directory': self.root / key} for key, value in EXPERIMENTS.items()}
+        if self.online_root.is_dir():
+            for directory in self.online_root.iterdir():
+                if not re.fullmatch(r'train_[0-9a-f]{32}', directory.name):
+                    continue
+                if directory.is_symlink() or not directory.resolve().is_relative_to(self.online_root):
+                    raise HTTPException(503, '在线实验目录不合法')
+                state_file = directory / 'state.json'
+                if not state_file.is_file():
+                    continue
+                try:
+                    state = json.loads(state_file.read_text(encoding='utf-8'))
+                    if state['status'] != 'SUCCEEDED':
+                        continue
+                    catalog[directory.name] = {'directory': directory, 'dataset': state['datasetName'],
+                        'datasetId': state['parameters']['datasetId'], 'modelId': 'model-' + directory.name,
+                        'trainedAt': state['finishedAt'], 'name': state['name'], 'kind': 'online', 'ownerId': state['ownerId']}
+                except (OSError, ValueError, KeyError, TypeError):
+                    raise HTTPException(503, '在线实验元信息不可读') from None
+        return catalog
 
     def directory(self, experiment_id):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", experiment_id):
             raise HTTPException(400, "实验 ID 格式不合法")
-        if experiment_id not in EXPERIMENTS:
+        catalog = self.catalog()
+        if experiment_id not in catalog:
             raise HTTPException(404, "实验不存在")
-        directory = (self.root / experiment_id).resolve()
-        if not directory.is_relative_to(self.root):
+        directory = catalog[experiment_id]['directory'].resolve()
+        allowed = self.online_root if catalog[experiment_id].get('kind') == 'online' else self.root
+        if not directory.is_relative_to(allowed):
             raise HTTPException(503, "实验目录超出允许范围")
         return directory
 
@@ -54,6 +79,7 @@ class ExperimentRepository:
 
     def detail(self, experiment_id):
         directory = self.directory(experiment_id)
+        info = self.catalog()[experiment_id]
         try:
             cfg = load_config(self.file(directory, "config.yaml"))
             history = json.loads(self.file(directory, "history.json").read_text(encoding="utf-8"))
@@ -87,28 +113,29 @@ class ExperimentRepository:
                 raise ValueError("配置 Epoch 不合法")
             best = max((m for m in metrics if m["testAccuracy"] is not None),
                        key=lambda m: m["testAccuracy"], default=None)
-            parameters = {"dataset": data.get("dataset", EXPERIMENTS[experiment_id]["dataset"]),
+            parameters = {"dataset": data.get("dataset", info["dataset"]),
                           "model": model.get("name"), "epochs": configured,
                           "batchSize": data.get("batch_size"), "learningRate": training.get("lr")}
             return {"experimentId": experiment_id,
-                    "datasetId": data.get("dataset_id", EXPERIMENTS[experiment_id].get("datasetId")),
+                    "ownerId": info.get('ownerId'),
+                    "datasetId": data.get("dataset_id", info.get("datasetId")),
                     "datasetVersion": data.get("dataset_version"), "modelType": model.get("name"),
-                    "trainingConfig": config_values(cfg, legacy_dataset=EXPERIMENTS[experiment_id].get("datasetId")),
+                    "trainingConfig": config_values(cfg, legacy_dataset=info.get("datasetId")),
                     "weightsMetadata": self.weight_info(directory),
-                    "id": experiment_id, "name": cfg.get("experiment", {}).get("name") or experiment_id,
-                    "model": model.get("name"), "dataset": parameters["dataset"], "kind": "historical",
+                    "id": experiment_id, "name": info.get('name') or cfg.get("experiment", {}).get("name") or experiment_id,
+                    "model": model.get("name"), "dataset": parameters["dataset"], "kind": info.get('kind', 'historical'),
                     "status": "历史实验记录", "configuredEpochs": configured, "epochCount": len(epochs),
                     "progress": min(100, round(len(epochs) / configured * 100)) if configured else None,
                     "bestAccuracy": best["testAccuracy"] if best else None, "bestEpoch": best["epoch"] if best else None,
                     "parameters": parameters, "config": cfg, "metrics": metrics, "epochs": epochs,
                     "loss": [m["testLoss"] for m in metrics], "accuracy": [m["testAccuracy"] for m in metrics],
-                    "weights": self.weight_info(directory), "logs": None, "trainedAt": None}
+                    "weights": self.weight_info(directory), "logs": None, "trainedAt": info.get('trainedAt')}
         except (OSError, ValueError, TypeError, yaml.YAMLError) as error:
             raise HTTPException(503, "实验配置或历史文件缺失、损坏或指标不合法") from error
 
     def list(self):
         rows = []
-        for experiment_id in EXPERIMENTS:
+        for experiment_id in self.catalog():
             detail = self.detail(experiment_id)
             rows.append({key: value for key, value in detail.items()
                          if key not in ("config", "metrics", "epochs", "loss", "accuracy", "weights", "weightsMetadata", "logs")})
@@ -119,9 +146,10 @@ class ExperimentRepository:
         for experiment in self.list():
             directory = self.directory(experiment["id"])
             weights = self.weight_info(directory, active_checkpoint)
-            models.append({"id": EXPERIMENTS[experiment["id"]]["modelId"],
+            models.append({"id": self.catalog()[experiment["id"]]["modelId"],
+                           "ownerId": experiment.get('ownerId'),
                            "name": experiment["model"], "architecture": experiment["model"],
-                           "version": None, "trainedAt": None, "accuracy": experiment["bestAccuracy"],
+                           "version": None, "trainedAt": experiment['trainedAt'], "accuracy": experiment["bestAccuracy"],
                            "bestEpoch": experiment["bestEpoch"], "experimentId": experiment["id"],
                            "weightType": "state_dict", "metricSource": "history.json:test_acc",
                            "active": any(weight["active"] for weight in weights), "weights": weights})

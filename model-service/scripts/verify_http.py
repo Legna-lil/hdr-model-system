@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-URL = "http://127.0.0.1:5173/api/recognition/predict"
+URL = os.environ.get('HDR_API_BASE', "http://127.0.0.1:5173/api").rstrip('/') + '/recognition/predict'
 
 
 def upload(content, mime="image/png"):

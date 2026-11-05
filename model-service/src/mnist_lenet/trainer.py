@@ -14,13 +14,23 @@ from . import visualize
 from .utils import resolve_device, setup_logger
 
 
+class TrainingCancelled(Exception):
+    """Cooperative cancellation checked between batches."""
+
+
+def check_cancelled(stop_requested):
+    if stop_requested and stop_requested():
+        raise TrainingCancelled()
+
+
 @torch.no_grad()
-def evaluate_model(model, loader, criterion, device, return_preds: bool = False):
+def evaluate_model(model, loader, criterion, device, return_preds: bool = False, stop_requested=None):
     model.eval()
     total = correct = 0
     running = 0.0
     preds_all, labels_all = [], []
     for images, labels in loader:
+        check_cancelled(stop_requested)
         images, labels = images.to(device), labels.to(device)
         outputs = model(images)
         running += criterion(outputs, labels).item() * images.size(0)
@@ -88,7 +98,7 @@ class Trainer:
     # ---------- training ----------
     def fit(self, model, train_loader, test_loader,
             criterion: nn.Module | None = None,
-            resume_from: str | Path | None = None):
+            resume_from: str | Path | None = None, on_epoch=None, stop_requested=None):
         model = model.to(self.device)
         criterion = criterion or nn.CrossEntropyLoss()
         optimizer = self._build_optimizer(model)
@@ -112,11 +122,12 @@ class Trainer:
 
         epochs = self.cfg["training"]["epochs"]
         for epoch in range(start_epoch, epochs + 1):
+            check_cancelled(stop_requested)
             t0 = time.time()
             train_loss, train_acc = self._train_one_epoch(
-                model, train_loader, criterion, optimizer)
+                model, train_loader, criterion, optimizer, stop_requested)
             test_loss, test_acc = evaluate_model(
-                model, test_loader, criterion, self.device)
+                model, test_loader, criterion, self.device, stop_requested=stop_requested)
 
             if scheduler:
                 scheduler.step()
@@ -144,18 +155,24 @@ class Trainer:
                 torch.save(model.state_dict(), self.out_dir / "best_model.pth")
                 self.logger.info(f"  ↳ new best ({best_acc:.2f}%) saved")
 
+            if on_epoch:
+                self._save_history(history)
+                on_epoch(history)
+
+        check_cancelled(stop_requested)
         torch.save(model.state_dict(), self.out_dir / "final_model.pth")
         self._save_history(history)
         visualize.save_training_curves(history, self.fig_dir / "curves.png")
         self.logger.info(f"done. best test acc = {best_acc:.2f}%")
         return model, history
 
-    def _train_one_epoch(self, model, loader, criterion, optimizer):
+    def _train_one_epoch(self, model, loader, criterion, optimizer, stop_requested=None):
         model.train()
         total = correct = 0
         running = 0.0
         pbar = tqdm(loader, desc="train", leave=False)
         for images, labels in pbar:
+            check_cancelled(stop_requested)
             images, labels = images.to(self.device), labels.to(self.device)
             outputs = model(images)
             loss = criterion(outputs, labels)
