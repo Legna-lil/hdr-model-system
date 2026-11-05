@@ -14,9 +14,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties="app.db.path=target/api-regression-users.db")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class RecognitionApiTests {
+class RecognitionApiTests extends AuthenticatedApiTest {
     static HttpServer python;
     static AtomicInteger calls = new AtomicInteger();
     static java.util.concurrent.atomic.AtomicReference<String> upgradeHeader = new java.util.concurrent.atomic.AtomicReference<>();
@@ -44,7 +44,7 @@ class RecognitionApiTests {
     HttpResponse<String> predict(String type, String data) throws Exception {
         String body = "--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"digit.png\"\r\nContent-Type: " + type + "\r\n\r\n" + data + "\r\n--boundary--\r\n";
         return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/recognition/predict"))
-            .timeout(Duration.ofSeconds(5)).header("Content-Type", "multipart/form-data; boundary=boundary")
+            .timeout(Duration.ofSeconds(5)).header("Authorization", "Bearer " + token).header("Content-Type", "multipart/form-data; boundary=boundary")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
     @Order(1) @Test void forwardsImageAndReturnsNonDemoPrediction() throws Exception {

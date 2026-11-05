@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
+import { passwordError } from '../utils/auth-validation.js'
 
 const router = useRouter()
 const formRef = ref()
@@ -14,7 +15,7 @@ const rules = {
     { pattern: /^[A-Za-z0-9_]{3,32}$/, message: '用户名为 3–32 位字母、数字或下划线', trigger: 'blur' },
   ],
   nickname: [{ max: 32, message: '昵称不能超过 32 个字符', trigger: 'blur' }],
-  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+  password: [{ validator: (_rule, value, callback) => { const error = passwordError(value); callback(error ? new Error(error) : undefined) }, trigger: 'blur' }],
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
     { validator: (rule, value, callback) => value === form.password ? callback() : callback(new Error('两次输入的密码不一致')), trigger: 'blur' },
@@ -22,6 +23,7 @@ const rules = {
 }
 
 async function submit() {
+  if (loading.value) return
   try { await formRef.value.validate() } catch { return }
   loading.value = true
   try {

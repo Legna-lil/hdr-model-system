@@ -1,6 +1,18 @@
 import axios from 'axios'
+import { auth } from '../stores/auth.js'
 const http = axios.create({ baseURL: '/api', timeout: 15000 })
-http.interceptors.response.use(response => { if (response.data.code !== 200) return Promise.reject(new Error(response.data.message)); return response.data.data }, error => Promise.reject(new Error(error.response?.data?.message || '无法连接后端，请确认 Spring Boot 已在 localhost:8080 启动后重试。')))
+http.interceptors.request.use(config => {
+  const token = auth.getToken()
+  if (token && !['/auth/login', '/auth/register', '/health'].includes(config.url)) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
+http.interceptors.response.use(response => { if (response.data.code !== 200) return Promise.reject(new Error(response.data.message)); return response.data.data }, error => {
+  const sent = error.config?.headers?.Authorization
+  if (error.response?.status === 401 && sent?.startsWith('Bearer ')) auth.clear(sent.slice(7))
+  const message = new Error(error.response?.data?.message || '无法连接后端，请确认 Spring Boot 已在 localhost:8080 启动后重试。')
+  message.status = error.response?.status
+  return Promise.reject(message)
+})
 export const api = { health:()=>http.get('/health'), dashboard:()=>http.get('/dashboard/summary', { timeout: 25000 }), models:()=>http.get('/models'), tasks:()=>http.get('/training/tasks'), task:id=>http.get('/training/tasks/'+encodeURIComponent(id)), users:search=>http.get('/users',{params:{search}}), statistics:()=>http.get('/statistics/summary'), register:data=>http.post('/auth/register', data), login:data=>http.post('/auth/login', data) }
 
 export function predictDigit(file, signal) {
@@ -10,3 +22,5 @@ export function predictDigit(file, signal) {
 }
 
 export const getTrainingOptions = () => http.get('/training/options')
+export const getCurrentUser = () => http.get('/auth/me')
+export const changePassword = data => http.post('/auth/password', data)

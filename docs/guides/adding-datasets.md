@@ -197,7 +197,15 @@ npm run build
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/datasets | ConvertTo-Json -Depth 10
 Invoke-RestMethod http://127.0.0.1:8000/model-types | ConvertTo-Json -Depth 10
-Invoke-RestMethod http://localhost:5173/api/training/options | ConvertTo-Json -Depth 10
+# 用自己注册的账号交互登录，不在脚本中写明文密码或 token
+$credential = Get-Credential -Message '请输入本地 HDR 账号'
+$body = @{username=$credential.UserName; password=$credential.GetNetworkCredential().Password} | ConvertTo-Json
+$login = Invoke-RestMethod http://localhost:5173/api/auth/login -Method Post -ContentType 'application/json' -Body $body
+Invoke-RestMethod http://localhost:5173/api/training/options -Headers @{Authorization="Bearer $($login.data.token)"} | ConvertTo-Json -Depth 10
+# 运行原 HTTP 联调脚本前，临时传入本次 token，勿写入文件或提交
+$env:HDR_API_TOKEN = $login.data.token
+# 在 model-service 执行 python scripts/verify_experiment_http.py 后清理
+# Remove-Item Env:HDR_API_TOKEN
 ```
 
 访问 `http://localhost:5173/training` 检查新选项、兼容模型、默认值、非法输入及训练按钮禁用。停止自己启动的 Python 后重新加载，应显示错误，无假选项兜底。已有 `python scripts/verify_experiment_http.py` 可在三服务运行时回归 MNIST 历史与识别；添加实验后需相应更新它“当前仅一个实验”的断言。

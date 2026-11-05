@@ -14,7 +14,9 @@ public class GlobalExceptionHandler {
  @ExceptionHandler({org.springframework.web.multipart.support.MissingServletRequestPartException.class, org.springframework.web.bind.MissingServletRequestParameterException.class, org.springframework.web.multipart.MultipartException.class})
  ResponseEntity<ApiResponse<Void>> missingFile(Exception e) { return ResponseEntity.badRequest().body(new ApiResponse<>(400,"请使用 multipart/form-data 上传 file 图片字段",false,null)); }
  @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
- ResponseEntity<ApiResponse<Void>> unsupported(Exception e) { return ResponseEntity.status(415).body(new ApiResponse<>(415,"请使用 multipart/form-data 上传图片",false,null)); }
+ ResponseEntity<ApiResponse<Void>> unsupported(Exception e) { return ResponseEntity.status(415).body(new ApiResponse<>(415,"请求 Content-Type 不支持，请按接口要求提交",false,null)); }
+ @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+ ResponseEntity<ApiResponse<Void>> malformed(Exception e) { return ResponseEntity.badRequest().body(new ApiResponse<>(400,"请求 JSON 格式错误或请求体为空",false,null)); }
  @ExceptionHandler(Exception.class)
  ResponseEntity<ApiResponse<Void>> unexpected(Exception e) { return ResponseEntity.internalServerError().body(new ApiResponse<>(500,"服务器内部错误，请稍后重试",false,null)); }
 }

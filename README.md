@@ -3,12 +3,18 @@ A software system combining hand-written digit recognition with model management
 
 ## 本地开发
 
-项目包含 Vue 管理后台、Spring Boot API，以及基于现有 LeNet 权重的 Python 推理服务。数字识别调用真实模型；训练监控、模型信息及概览相关指标读取真实本地实验文件，用户读取本地 SQLite 数据库，识别统计仍使用明确标注的演示数据。已提供注册/登录接口（签发 JWT），未接入在线训练、模型切换或接口鉴权拦截。
+项目包含 Vue 管理后台、Spring Boot API，以及基于现有 LeNet 权重的 Python 推理服务。数字识别调用真实模型；训练监控、模型信息及概览相关指标读取真实本地实验文件，用户读取本地 SQLite 数据库，识别统计仍使用明确标注的演示数据。已提供注册、登录、JWT 接口鉴权与当前用户查询；管理功能需要登录，用户列表仅管理员可访问。未接入在线训练或模型切换。
 
 - frontend/：Vue 3、Vite、JavaScript、Element Plus、ECharts。
 - backend/：Java 21、Spring Boot 4.1.2、Maven Wrapper。
 - model-service/：Python 3.11/3.12、PyTorch、FastAPI；保留原训练代码和实验文件。
 - docs/ai-history/：独立开发任务的历史记录与验证结果。
+
+首次使用先访问 `/register` 注册，再登录。注册账号固定为 USER，无默认管理员。需要管理员时，由项目维护者在 IDEA Database 中连接自己的 `backend/data/hdr-users.db`，为已确认的账号执行参数化 SQL：`UPDATE sys_user SET role='ADMIN', updated_at=CURRENT_TIMESTAMP WHERE username=:username AND deleted=0;`，将 `:username` 绑定到该账号；不要向普通用户提供角色修改入口。
+
+默认 JWT 有效期为 24 小时。可通过 `JWT_SECRET` 配置私有随机签名密钥，不要提交密钥；未设置时服务每次启动生成随机密钥，重启后需要重新登录。前端只持久化 token，并通过 `/api/auth/me` 恢复身份；退出清除本机登录状态，当前没有服务端 token 撤销列表。已有登录状态在本次升级后应重新登录。
+
+登录后点击顶栏「个人中心」（`/profile`）可查看账号信息并修改自己的密码，需要填写原密码、新密码和确认新密码。新密码沿用注册规则且不能与原密码相同；修改成功后，该账号此前签发的 token 全部失效，需用新密码重新登录。此次增加密码状态绑定后，升级前的旧 token 也需要重新登录，账号角色不受影响。
 
 Python 使用独立 Conda 环境（本项目验证位置为 D:\miniconda3\envs\hdr-model），不使用项目内 .venv。首次配置示例：
 

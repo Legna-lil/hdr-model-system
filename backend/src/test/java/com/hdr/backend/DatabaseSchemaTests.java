@@ -9,7 +9,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
+@SpringBootTest(properties="app.db.path=target/schema-test-users.db")
 class DatabaseSchemaTests {
 
     @Autowired

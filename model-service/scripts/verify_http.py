@@ -1,6 +1,7 @@
 """Exercise the local Vite -> Spring Boot -> FastAPI chain with real MNIST canvas fixtures."""
 import io
 import json
+import os
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -11,9 +12,12 @@ URL = "http://127.0.0.1:5173/api/recognition/predict"
 
 
 def upload(content, mime="image/png"):
+    token = os.environ.get("HDR_API_TOKEN")
+    if not token:
+        raise SystemExit("请先登录，将本次 token 放入 HDR_API_TOKEN 环境变量后再执行联调验证")
     body = (b'--hdr-boundary\r\nContent-Disposition: form-data; name="file"; filename="digit.png"\r\nContent-Type: '
             + mime.encode() + b'\r\n\r\n' + content + b'\r\n--hdr-boundary--\r\n')
-    request = Request(URL, data=body, headers={"Content-Type": "multipart/form-data; boundary=hdr-boundary"})
+    request = Request(URL, data=body, headers={"Content-Type": "multipart/form-data; boundary=hdr-boundary", "Authorization": "Bearer " + token})
     try:
         with urlopen(request, timeout=20) as response:
             return response.status, json.load(response)

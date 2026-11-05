@@ -146,6 +146,8 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `GET /api/users` | 用户列表与用户名搜索 | sys_user | false |
 | `POST /api/auth/register` | 用户注册 | sys_user | false |
 | `POST /api/auth/login` | 登录并返回 JWT | sys_user | false |
+| `GET /api/auth/me` | 校验 JWT 后返回当前数据库中的用户身份 | sys_user | false |
+| `POST /api/auth/password` | 已登录用户验证原密码并修改自己的密码 | sys_user | false |
 | `GET /api/statistics/summary` | 识别统计图表（演示数据） | Java 内置演示数据 | true |
 | `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
 
@@ -156,9 +158,14 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 ## 7. 校验与错误规则（已实现）
 
 - 响应统一为 `{code, message, demo, data}`；当前仅 `GET /api/statistics/summary` 返回 `demo=true`。
-- `GET /api/users`：`search` 超过 50 字符返回 400；查询去除首尾空格，按用户名忽略大小写包含匹配；只返回 `deleted = 0` 的行。
-- `POST /api/auth/register`：`username` 匹配 `^[A-Za-z0-9_]{3,32}$`（否则 400），`password` 6–64 位（否则 400），`nickname` 不超过 32 字符（否则 400）；用户名重复返回 409；成功返回 `{id, username, nickname, role, status, createdAt}`。
-- `POST /api/auth/login`：用户名不存在或密码错误返回 401（统一提示）；`status=0` 返回 403；成功返回 `{token, tokenType:"Bearer", user:{id, username, nickname, role}}`，JWT 为 HS256、有效期默认 24 小时（`app.jwt.expiration-hours`），当前只签发、不做接口鉴权拦截。
+- 鉴权范围：`/api/**` 除 `/api/health`、`/api/auth/register`、`/api/auth/login` 外均要求 `Authorization: Bearer <token>`。校验签名、issuer、过期时间、uid/subject，以及数据库中的删除和停用状态；角色以当前数据库为准，不信任客户端缓存或 JWT 中旧的 role。
+- `GET /api/users`：仅 ADMIN 可访问，普通用户返回 403；未登录或凭证失效返回 401。`search` 超过 50 字符返回 400；查询去除首尾空格，按用户名忽略大小写包含匹配；只返回 `deleted = 0` 的行。
+- `POST /api/auth/register`：`username` 匹配 `^[A-Za-z0-9_]{3,32}$`（否则 400）；`password` 6–64 位、不能全部为空白、UTF-8 编码不超过 72 字节，不裁剪正常密码中的空格（否则 400）；`nickname` 不超过 32 字符（否则 400）。用户名重复返回 409；角色固定 USER，成功返回 `{id, username, nickname, role, status, createdAt}`。
+- `POST /api/auth/login`：用户名不存在或密码错误返回 401（统一提示）；`status=0` 返回 403；成功返回 `{token, tokenType:"Bearer", user:{id, username, nickname, role}}`，JWT 为 HS256，有效期默认 24 小时（`app.jwt.expiration-hours`）。通过 JWT_SECRET 设置私有密钥；未配置时每次启动生成随机密钥，重启后旧 token 无效，不再使用公开固定的开发密钥。
+- `GET /api/auth/me`：成功返回 `{id, username, nickname, role}`，不返回密码摘要。缺失/伪造/过期 token，或账号已停用/删除时返回 401。
+- `POST /api/auth/password`：请求 `{oldPassword,newPassword}`，操作对象只能是 JWT 验证后的当前用户，不接受目标用户 ID。原密码错误、新密码不合法或与原密码相同返回 400；未登录或旧 token 失效返回 401；并发更新时旧哈希已变化返回 409。成功返回 code=200、demo=false、data=null，并要求重新登录。只更新 password_hash 与 updated_at，不改变昵称、角色或其他账号。
+- JWT 增加 credential 标记，使用签名密钥对当前用户 ID 和 BCrypt 哈希生成 HMAC 标记，token 不包含原密码或 BCrypt 哈希。每次鉴权对照当前密码状态，改密后该账号全部旧 token 失效；升级前不含标记的旧 token 需重新登录。此机制不等于通用 token 撤销列表。
+- 请求体为空或 JSON 损坏返回 400，Content-Type 不支持返回通用 415 提示，不再把认证错误提示为图片上传错误。
 - `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
 - `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
 - 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。

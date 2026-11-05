@@ -1,6 +1,7 @@
 """Verify stage C through the real Vite -> Spring Boot -> FastAPI chain."""
 import io
 import json
+import os
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -12,9 +13,16 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:5173/api"
 
 
+def auth_headers():
+    token = os.environ.get("HDR_API_TOKEN")
+    if not token:
+        raise SystemExit("请先登录，将本次 token 放入 HDR_API_TOKEN 环境变量后再执行联调验证")
+    return {"Authorization": "Bearer " + token}
+
+
 def get(path):
     try:
-        with urlopen(BASE + path, timeout=25) as response:
+        with urlopen(Request(BASE + path, headers=auth_headers()), timeout=25) as response:
             return response.status, json.load(response)
     except HTTPError as error:
         return error.code, json.load(error)
@@ -59,7 +67,7 @@ def main():
         buffer = io.BytesIO()
         image.save(buffer, "PNG")
     body = b'--stage-c\r\nContent-Disposition: form-data; name="file"; filename="digit.png"\r\nContent-Type: image/png\r\n\r\n' + buffer.getvalue() + b'\r\n--stage-c--\r\n'
-    request = Request(BASE + "/recognition/predict", data=body, headers={"Content-Type": "multipart/form-data; boundary=stage-c"})
+    request = Request(BASE + "/recognition/predict", data=body, headers={**auth_headers(), "Content-Type": "multipart/form-data; boundary=stage-c"})
     with urlopen(request, timeout=20) as response:
         prediction = json.load(response)
     assert prediction["demo"] is False and prediction["data"]["prediction"] == 7

@@ -12,9 +12,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties="app.db.path=target/api-regression-users.db")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class ExperimentApiTests {
+class ExperimentApiTests extends AuthenticatedApiTest {
     static HttpServer python;
     static ExecutorService executor = Executors.newCachedThreadPool();
     static AtomicInteger upstream = new AtomicInteger(200);
@@ -60,7 +60,7 @@ class ExperimentApiTests {
     }
     @AfterAll static void stop() { python.stop(0); executor.shutdownNow(); }
     HttpResponse<String> get(String endpoint) throws Exception {
-        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api"+endpoint)).build(), HttpResponse.BodyHandlers.ofString());
+        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api"+endpoint)).header("Authorization", "Bearer " + token).build(), HttpResponse.BodyHandlers.ofString());
     }
     @Order(1) @Test void realRoutesForwardMetadataWithoutDemoFallback() throws Exception {
         for (String endpoint : new String[]{"/training/tasks", "/training/tasks/lenet_mnist", "/models", "/dashboard/summary"}) {

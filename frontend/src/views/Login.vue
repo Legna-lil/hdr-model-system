@@ -1,10 +1,13 @@
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
+import { auth } from '../stores/auth.js'
+import { safeRedirect } from '../utils/auth-validation.js'
 
 const router = useRouter()
+const route = useRoute()
 const formRef = ref()
 const loading = ref(false)
 const form = reactive({ username: '', password: '' })
@@ -14,17 +17,16 @@ const rules = {
 }
 
 async function submit() {
+  if (loading.value) return
   try { await formRef.value.validate() } catch { return }
   loading.value = true
   try {
     const data = await api.login({ username: form.username.trim(), password: form.password })
-    const token = typeof data === 'string' ? data : data?.token
-    if (token) {
-      localStorage.setItem('hdr_token', token)
-      if (data?.user) localStorage.setItem('hdr_user', JSON.stringify(data.user))
-    }
+    if (!data?.token) throw new Error('登录响应缺少 token，请重试')
+    auth.setToken(data.token)
+    if (!await auth.ensureUser()) throw new Error('登录状态无效，请重试')
     ElMessage.success('登录成功')
-    router.push('/')
+    router.push(safeRedirect(route.query.redirect))
   } catch (e) {
     ElMessage.error(e.message)
   } finally {

@@ -8,6 +8,8 @@ public final class AuthData {
 
     public record LoginRequest(String username, String password) {}
 
+    public record ChangePasswordRequest(String oldPassword, String newPassword) {}
+
     public record AuthUserInfo(long id, String username, String nickname, String role) {}
 
     public record AuthResponse(String token, String tokenType, AuthUserInfo user) {}

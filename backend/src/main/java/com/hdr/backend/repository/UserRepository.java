@@ -73,4 +73,17 @@ public class UserRepository {
                         rs.getString("created_at")),
                 key.longValue());
     }
+
+    public UserAuth findByIdForAuth(long id) {
+        List<UserAuth> rows = jdbc.query(
+                "SELECT id, username, nickname, role, status, password_hash, deleted FROM sys_user WHERE id = ?",
+                (rs, rowNum) -> new UserAuth(rs.getLong("id"), rs.getString("username"), rs.getString("nickname"),
+                        rs.getString("role"), rs.getInt("status"), rs.getString("password_hash"), rs.getInt("deleted")), id);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public boolean updatePassword(long id, String previousHash, String newHash) {
+        return jdbc.update("UPDATE sys_user SET password_hash = ?, updated_at = CURRENT_TIMESTAMP " +
+                "WHERE id = ? AND password_hash = ? AND deleted = 0 AND status = 1", newHash, id, previousHash) == 1;
+    }
 }

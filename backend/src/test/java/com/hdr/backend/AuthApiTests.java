@@ -18,7 +18,7 @@ import java.time.Instant;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "app.db.path=target/auth-test-users.db")
+        properties = {"app.db.path=target/auth-test-users.db", "app.jwt.secret=auth-test-only-signing-key-not-for-app-use"})
 class AuthApiTests {
 
     @Value("${local.server.port}") int port;
@@ -36,13 +36,101 @@ class AuthApiTests {
                 .build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    private HttpResponse<String> authorizedGet(String path, String token) throws Exception {
+        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Authorization", "Bearer " + token).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> changePassword(String token, String body) throws Exception {
+        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/password"))
+                .header("Content-Type", "application/json").header("Authorization", "Bearer " + token)
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test void changesOwnPasswordPreservesRoleAndInvalidatesOldSessions() throws Exception {
+        String username = "profile_" + System.nanoTime();
+        String register = "{\"username\":\"" + username + "\",\"password\":\"abc123\"}";
+        post("/api/auth/register", register);
+        jdbc.update("UPDATE sys_user SET role='ADMIN' WHERE username=?", username);
+        String first = JsonPath.read(post("/api/auth/login", register).body(), "$.data.token");
+        String second = JsonPath.read(post("/api/auth/login", register).body(), "$.data.token");
+        String before = jdbc.queryForObject("SELECT password_hash FROM sys_user WHERE username=?", String.class, username);
+        assertThat(changePassword(first, "{\"oldPassword\":\"wrong\",\"newPassword\":\"new-pass-123\"}").statusCode()).isEqualTo(400);
+        for (String password : new String[]{"123", "      ", "abc123", "字".repeat(25)}) {
+            assertThat(changePassword(first, "{\"oldPassword\":\"abc123\",\"newPassword\":\"" + password + "\"}").statusCode()).isEqualTo(400);
+        }
+        assertThat(jdbc.queryForObject("SELECT password_hash FROM sys_user WHERE username=?", String.class, username)).isEqualTo(before);
+        assertThat(authorizedGet("/api/auth/me", first).statusCode()).isEqualTo(200);
+        assertThat(changePassword(first, "{\"oldPassword\":\"abc123\",\"newPassword\":\" new-pass-123 \"}").statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT password_hash FROM sys_user WHERE username=?", String.class, username)).startsWith("$2").isNotEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT role FROM sys_user WHERE username=?", String.class, username)).isEqualTo("ADMIN");
+        for (String token : new String[]{first, second}) assertThat(authorizedGet("/api/auth/me", token).statusCode()).isEqualTo(401);
+        assertThat(post("/api/auth/login", register).statusCode()).isEqualTo(401);
+        String login = "{\"username\":\"" + username + "\",\"password\":\" new-pass-123 \"}";
+        String token = JsonPath.read(post("/api/auth/login", login).body(), "$.data.token");
+        assertThat(authorizedGet("/api/auth/me", token).statusCode()).isEqualTo(200);
+        assertThat(changePassword("invalid", "{\"oldPassword\":\"abc123\",\"newPassword\":\"new-pass-123\"}").statusCode()).isEqualTo(401);
+    }
+
+    @Test void rejectsBlankPasswordsAndMalformedJson() throws Exception {
+        assertThat(post("/api/auth/register", "{\"username\":\"blank_space_test\",\"password\":\"      \"}").statusCode()).isEqualTo(400);
+        for (String endpoint : new String[]{"register", "login"}) {
+            assertThat(post("/api/auth/" + endpoint, "{").statusCode()).isEqualTo(400);
+            assertThat(post("/api/auth/" + endpoint, "").statusCode()).isEqualTo(400);
+        }
+    }
+
+    @Test void protectsApisAndChecksTokenAndCurrentDatabaseRole() throws Exception {
+        String username = "guard_" + System.nanoTime();
+        post("/api/auth/register", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}");
+        var ok = post("/api/auth/login", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}");
+        String token = JsonPath.read(ok.body(), "$.data.token");
+        assertThat(get("/api/users").statusCode()).isEqualTo(401);
+        assertThat(get("/api/statistics/summary").statusCode()).isEqualTo(401);
+        assertThat(get("/api/health").statusCode()).isEqualTo(200);
+        assertThat(authorizedGet("/api/auth/me", token).body()).contains(username).doesNotContain("password_hash", "passwordHash");
+        assertThat(authorizedGet("/api/auth/me", "invalid").statusCode()).isEqualTo(401);
+        assertThat(authorizedGet("/api/users", token).statusCode()).isEqualTo(403);
+        assertThat(authorizedGet("/api/users;view=all", token).statusCode()).isEqualTo(403);
+        jdbc.update("UPDATE sys_user SET role='ADMIN' WHERE username=?", username);
+        assertThat(authorizedGet("/api/users", token).statusCode()).isEqualTo(200);
+        jdbc.update("UPDATE sys_user SET status=0 WHERE username=?", username);
+        assertThat(authorizedGet("/api/auth/me", token).statusCode()).isEqualTo(401);
+    }
+
+    @Test void preservesNonblankPasswordSpacesAndRejectsOversizeUtf8Passwords() throws Exception {
+        String username = "spaces_" + System.nanoTime();
+        String body = "{\"username\":\"" + username + "\",\"password\":\"  abc123 \"}";
+        assertThat(post("/api/auth/register", body).statusCode()).isEqualTo(200);
+        assertThat(post("/api/auth/login", body).statusCode()).isEqualTo(200);
+        assertThat(post("/api/auth/login", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}").statusCode()).isEqualTo(401);
+        assertThat(post("/api/auth/register", "{\"username\":\"utf8_" + System.nanoTime() + "\",\"password\":\"" + "字".repeat(25) + "\"}").statusCode()).isEqualTo(400);
+    }
+
+    @Test void expiredForgedAndDeletedUserTokensAreRejected() throws Exception {
+        String username = "expiry_" + System.nanoTime();
+        post("/api/auth/register", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}");
+        long uid = jdbc.queryForObject("SELECT id FROM sys_user WHERE username=?", Long.class, username);
+        for (String token : new String[]{
+                JWT.create().withIssuer("hdr-console").withSubject(username).withClaim("uid", uid).withExpiresAt(Instant.now().minusSeconds(60)).sign(Algorithm.HMAC256(secret)),
+                JWT.create().withIssuer("hdr-console").withSubject(username).withClaim("uid", uid).withExpiresAt(Instant.now().plusSeconds(60)).sign(Algorithm.HMAC256("wrong-signing-key")),
+                JWT.create().withIssuer("hdr-console").withSubject(username).withClaim("uid", uid).sign(Algorithm.HMAC256(secret))}) {
+            assertThat(authorizedGet("/api/auth/me", token).statusCode()).isEqualTo(401);
+        }
+        var login = post("/api/auth/login", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}");
+        String token = JsonPath.read(login.body(), "$.data.token");
+        jdbc.update("UPDATE sys_user SET deleted=1 WHERE username=?", username);
+        assertThat(authorizedGet("/api/auth/me", token).statusCode()).isEqualTo(401);
+    }
+
     @Test
     void registerCreatesUserWithHashedPassword() throws Exception {
         String username = "it_" + System.nanoTime();
         var response = post("/api/auth/register", "{\"username\":\"" + username + "\",\"password\":\"abc123\",\"nickname\":\"测试用户\"}");
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("\"code\":200");
-        assertThat(get("/api/users?search=" + username).body()).contains(username);
+        var login = post("/api/auth/login", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}");
+        assertThat(authorizedGet("/api/auth/me", JsonPath.read(login.body(), "$.data.token")).body()).contains(username);
         String hash = jdbc.queryForObject("SELECT password_hash FROM sys_user WHERE username = ?", String.class, username);
         assertThat(hash).startsWith("$2").isNotEqualTo("abc123");
         assertThat(jdbc.queryForObject("SELECT role FROM sys_user WHERE username = ?", String.class, username)).isEqualTo("USER");

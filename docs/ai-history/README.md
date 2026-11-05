@@ -16,8 +16,9 @@
 | 2026-10-28 | LeNet 整合、Conda/PyCharm 与阶段 C 真实历史接入 | [model-integration](2026-10-28-model-integration.md) |
 | 2026-10-29 | 阶段 D0：数据集/模型注册、统一训练配置与扩展指南 | [training-extensibility](2026-10-29-training-extensibility.md) |
 | 2026-11-04 | 用户管理接入本地 SQLite 数据库 | [users-sqlite](2026-11-04-users-sqlite.md) |
-| 2026-11-04 | 注册 / 登录页面设计 | [auth-pages](2026-11-04-auth-pages.md) |
-| 2026-11-04 | 注册 / 登录后端接口（SQLite + JWT） | [auth-backend](2026-11-04-auth-backend.md) |
+| 2026-11-04（11-05 续作） | 注册 / 登录页面、可信登录态与路由保护 | [auth-pages](2026-11-04-auth-pages.md) |
+| 2026-11-04（11-05 续作） | 注册 / 登录后端、边界修复与 JWT 鉴权 | [auth-backend](2026-11-04-auth-backend.md) |
+| 2026-11-05 | 个人中心、修改密码与旧会话失效 | [profile-password](2026-11-05-profile-password.md) |
 
 ## 记录内容要求
 
