@@ -8,6 +8,7 @@ import com.hdr.backend.dto.AuthData.AuthUserInfo;
 import com.hdr.backend.dto.AuthData.LoginRequest;
 import com.hdr.backend.dto.AuthData.RegisterRequest;
 import com.hdr.backend.dto.AuthData.ChangePasswordRequest;
+import com.hdr.backend.dto.AuthData.DeactivateRequest;
 import com.hdr.backend.dto.User;
 import com.hdr.backend.repository.UserRepository;
 import com.hdr.backend.repository.UserRepository.UserAuth;
@@ -136,6 +137,33 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "新密码不能与原密码相同");
         if (!users.updatePassword(userId, user.passwordHash(), encoder.encode(newPassword)))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "账号或密码已变化，请重新登录后重试");
+    }
+
+    public void deactivateSelf(long userId, DeactivateRequest request) {
+        String password = request == null || request.password() == null ? "" : request.password();
+        if (password.isBlank() || password.getBytes(StandardCharsets.UTF_8).length > 72)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入有效的当前密码");
+        UserAuth user = users.findByIdForAuth(userId);
+        if (user == null || user.deleted() != 0 || user.status() != 1)
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号已失效，请重新登录");
+        if (!encoder.matches(password, user.passwordHash()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前密码错误");
+        if (!users.deactivateSelf(userId, user.passwordHash()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账号或密码已变化，请重新登录后重试");
+    }
+
+    public void deactivateOrdinaryUser(AuthUserInfo actor, long userId) {
+        if (!"ADMIN".equals(actor.role()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅管理员可注销普通用户");
+        if (userId <= 0)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "用户 ID 必须为正数");
+        UserAuth target = users.findByIdForAuth(userId);
+        if (target == null || target.deleted() != 0)
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在或已注销");
+        if (!"USER".equals(target.role()) || actor.id() == userId)
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "此入口仅可注销普通用户；注销自己请使用个人中心");
+        if (!users.deactivateOrdinaryUser(userId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账号状态或角色已变化，请刷新后重试");
     }
 
     private void validatePassword(String password) {

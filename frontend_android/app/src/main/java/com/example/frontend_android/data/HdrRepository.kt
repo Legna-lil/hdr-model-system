@@ -1,0 +1,76 @@
+package com.example.frontend_android.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+class HdrRepository(val sessions: SessionStore, private val api: ApiClient = ApiClient()) {
+    private suspend fun call(snapshot: Session, path: String, method: String = "GET", json: JSONObject? = null,
+                             png: ByteArray? = null, authenticated: Boolean = true): Any? {
+        try {
+            val result = api.request(snapshot, path, method, json, png, authenticated)
+            sessions.checkCurrent(snapshot)
+            return result
+        } catch (e: ApiException) {
+            if (authenticated && e.status == 401) sessions.logout(snapshot)
+            throw e
+        }
+    }
+    suspend fun login(username: String, password: String) {
+        val snapshot = sessions.state.value
+        val data = call(snapshot, Endpoints.LOGIN, "POST", JSONObject().put("username", username.trim()).put("password", password), authenticated = false) as JSONObject
+        val token = data.getString("token")
+        require(token.isNotBlank() && data.getString("tokenType").equals("Bearer", true)) { "登录响应不合法" }
+        sessions.login(snapshot, token, user(data.getJSONObject("user")))
+    }
+    suspend fun register(username: String, password: String, nickname: String) {
+        call(sessions.state.value, Endpoints.REGISTER, "POST", JSONObject().put("username", username.trim())
+            .put("password", password).put("nickname", nickname.trim()), authenticated = false)
+    }
+    suspend fun identify() {
+        val snapshot = sessions.state.value
+        val user = user(call(snapshot, Endpoints.ME) as JSONObject)
+        sessions.identify(snapshot, user)
+    }
+    suspend fun health() {
+        val snapshot = sessions.state.value
+        val data = api.request(snapshot, Endpoints.HEALTH, authenticated = false) as JSONObject
+        if (snapshot.server != sessions.state.value.server) throw SessionChanged()
+        require(data.getString("status") == "UP") { "后端尚未就绪" }
+    }
+    suspend fun activeModel(): ActiveModel? {
+        val models = call(sessions.state.value, Endpoints.MODELS) as JSONArray
+        for (i in 0 until models.length()) {
+            val model = models.getJSONObject(i)
+            if (model.getBoolean("active")) return ActiveModel(model.getString("id"), model.getString("name"))
+        }
+        return null
+    }
+    suspend fun changePassword(old: String, new: String) {
+        val snapshot = sessions.state.value
+        call(snapshot, Endpoints.PASSWORD, "POST", JSONObject().put("oldPassword", old).put("newPassword", new))
+        sessions.logout(snapshot)
+    }
+    suspend fun deactivate(password: String) {
+        val snapshot = sessions.state.value
+        call(snapshot, Endpoints.DEACTIVATE, "POST", JSONObject().put("password", password))
+        sessions.logout(snapshot)
+    }
+    suspend fun predict(png: ByteArray): Prediction {
+        val value = call(sessions.state.value, Endpoints.PREDICT, "POST", png = png) as JSONObject
+        val array = value.getJSONArray("probabilities")
+        val probabilities = (0 until array.length()).map { array.getDouble(it).toFloat() }
+        val digit = value.getInt("prediction")
+        val confidence = value.getDouble("confidence").toFloat()
+        val model = value.getString("modelId")
+        require(digit in 0..9 && probabilities.size == 10 && probabilities.all { it.isFinite() && it in 0f..1f }
+            && confidence.isFinite() && confidence in 0f..1f && model.isNotBlank()
+            && kotlin.math.abs(probabilities.sum() - 1f) < 0.001f
+            && kotlin.math.abs(confidence - probabilities[digit]) < 0.001f) { "模型返回的识别数据不完整" }
+        return Prediction(digit, confidence, probabilities, model)
+    }
+    private fun user(value: JSONObject): User {
+        val user = User(value.getLong("id"), value.getString("username"), value.optString("nickname").takeUnless { it.isBlank() || it == "null" }, value.getString("role"))
+        require(user.id > 0 && user.username.isNotBlank()) { "用户响应不合法" }
+        return user
+    }
+}

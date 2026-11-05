@@ -17,12 +17,18 @@
 - 每次应用启动都会执行 `classpath:schema.sql`（`spring.sql.init.mode=always`），脚本全部幂等（`IF NOT EXISTS`），重复启动不会重复建表。
 - `schema.sql` 中包含 `DROP TABLE IF EXISTS users`，用于清理旧版演示表，属一次性迁移语句。
 
+### 账号实体删除兼容迁移
+
+SQL初始化后执行UserDeletionMigration：旧model.created_by为NOT NULL时，在单连接事务中重建为可空，复制原数据并保留约束、额外索引/触发器和sqlite_sequence最高值；外键检查失败则回滚。连接仅在该迁移期间暂停外键检查，提交前foreign_key_check，结束恢复。随后清理所有旧deleted=1账号，并将其模型创建者、识别用户引用置空。正常/仅停用的deleted=0账号不删除，无需重建或清空数据库。
+
+运行时注销在事务内暂缓外键检查，先条件DELETE、成功后清理引用；任一步失败回滚。sys_user使用AUTOINCREMENT且不重置序列，新注册同名账号不能复用原ID。上述迁移会在新版启动时生效，旧实例需重启；不对真实库手工批量执行SQL。
+
 ## 3. 设计原则
 
 - 主键统一使用 `INTEGER PRIMARY KEY AUTOINCREMENT`。
-- 时间字段使用 `DATETIME`，默认 `CURRENT_TIMESTAMP`；SQLite 不支持 `ON UPDATE CURRENT_TIMESTAMP`，`updated_at` 由写接口在应用层维护（当前尚无写接口）。
+- 时间字段使用 `DATETIME`，默认 `CURRENT_TIMESTAMP`；SQLite 不支持 `ON UPDATE CURRENT_TIMESTAMP`，`updated_at` 由写接口在应用层维护（已用于改密和账号注销）。
 - 可变、半结构化数据（十类概率、训练配置、指标）使用 `TEXT` 存 JSON 或由文件承载。
-- `sys_user`、`model` 采用软删除（`deleted` 0/1），保留历史引用；`recognition_record` 只追加、不删除。
+- 账号注销物理删除`sys_user`行并释放用户名；模型创建者/识别用户引用置NULL，保留历史。`deleted`列仅兼容旧账号，启动会清理原deleted=1行。模型自身保留既有deleted字段；识别记录业务只追加，账号删除时允许将user_id匿名化。
 - 唯一性与引用完整性由数据库约束保证（UNIQUE、FOREIGN KEY、NOT NULL）；取值是否合法由应用层校验保证。
 
 ## 4. 数据库表设计
@@ -57,6 +63,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
 - `active_model_version`：切换活跃模型时的乐观锁版本号，切换时校验并自增（切换接口尚未实现）。
 - `role` 取值 `USER`/`ADMIN`，`status` 取值 1 启用 / 0 禁用，`deleted` 取值 0 未删 / 1 已删。
 - 现有查询只返回 `deleted = 0` 的行。
+- 当前注销不再写deleted=1，而是直接DELETE；旧deleted=1记录会在新版启动迁移中清理。
 
 ### 4.2 模型表 model
 
@@ -70,7 +77,7 @@ CREATE TABLE IF NOT EXISTS model (
     status        VARCHAR(16) NOT NULL DEFAULT 'DRAFT',
     weights_path  VARCHAR(255) NULL,
     checksum      VARCHAR(64) NULL,
-    created_by    INTEGER NOT NULL,
+    created_by    INTEGER NULL,
     created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted       INTEGER NOT NULL DEFAULT 0,
@@ -84,6 +91,7 @@ CREATE TABLE IF NOT EXISTS model (
 - 模型表为「引用表」，完整训练配置与指标仍从 `runs/` 目录读取；`weights_path` 只存权重文件的相对路径。
 - `(name, version)` 唯一，防止同模型同版本重复登记。
 - 登记接口尚未实现，当前表无数据。
+- `created_by`允许NULL，表示原创建账号已删除；删除账号不会把模型转给同名新用户。
 
 ### 4.3 识别记录表 recognition_record
 
@@ -148,10 +156,12 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `GET /api/training/jobs/{id}` | 在线任务配置、指标、日志与状态 | state.json | false |
 | `POST /api/training/jobs/{id}/cancel` | 申请取消，不伪造立即停止 | Python 训练管理器 | false |
 | `GET /api/users` | 用户列表与用户名搜索 | sys_user | false |
+| `DELETE /api/users/{id}` | 管理员注销普通用户，禁止管理员目标 | sys_user实体删除 | false |
 | `POST /api/auth/register` | 用户注册 | sys_user | false |
 | `POST /api/auth/login` | 登录并返回 JWT | sys_user | false |
 | `GET /api/auth/me` | 校验 JWT 后返回当前数据库中的用户身份 | sys_user | false |
 | `POST /api/auth/password` | 已登录用户验证原密码并修改自己的密码 | sys_user | false |
+| `POST /api/auth/deactivate` | 当前用户验证密码后自助注销 | sys_user实体删除 | false |
 | `GET /api/statistics/summary` | 识别统计图表（演示数据） | Java 内置演示数据 | true |
 | `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
 
@@ -168,6 +178,8 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - `POST /api/auth/login`：用户名不存在或密码错误返回 401（统一提示）；`status=0` 返回 403；成功返回 `{token, tokenType:"Bearer", user:{id, username, nickname, role}}`，JWT 为 HS256，有效期默认 24 小时（`app.jwt.expiration-hours`）。通过 JWT_SECRET 设置私有密钥；未配置时每次启动生成随机密钥，重启后旧 token 无效，不再使用公开固定的开发密钥。
 - `GET /api/auth/me`：成功返回 `{id, username, nickname, role}`，不返回密码摘要。缺失/伪造/过期 token，或账号已停用/删除时返回 401。
 - `POST /api/auth/password`：请求 `{oldPassword,newPassword}`，操作对象只能是 JWT 验证后的当前用户，不接受目标用户 ID。原密码错误、新密码不合法或与原密码相同返回 400；未登录或旧 token 失效返回 401；并发更新时旧哈希已变化返回 409。成功返回 code=200、demo=false、data=null，并要求重新登录。只更新 password_hash 与 updated_at，不改变昵称、角色或其他账号。
+- `POST /api/auth/deactivate`：请求 `{password}`，目标只取服务端验证后的当前身份，所有角色均可使用。空白/超过72个UTF-8字节/错误密码400，失效会话401，并发密码或状态变化409。成功200、demo=false、data=null，事务内DELETE用户记录；成功后客户端清理对应Token并返回登录。允许同名重新注册，新ID且固定USER，不继承旧历史/管理员角色，旧Token仍为401。关联model.created_by和recognition_record.user_id置NULL，保留模型/识别历史；没有恢复入口，也不自动停止已受理训练。
+- `DELETE /api/users/{id}`：仅数据库当前角色ADMIN可调用；普通用户403，匿名401。id必须为正数（400），不存在或已注销404；目标只能为USER，ADMIN目标及管理员自己403（管理员可在个人中心自助注销）。更新SQL再次约束目标role=USER/deleted=0，若角色或状态已变化返回409；成功200实体删除并从列表移除，可注销已停用但未删除的普通用户。新账号注册获得不同ID。DELETE与历史引用置空位于同一事务，更新条件不匹配不会改动引用，不删除模型或训练文件。
 - JWT 增加 credential 标记，使用签名密钥对当前用户 ID 和 BCrypt 哈希生成 HMAC 标记，token 不包含原密码或 BCrypt 哈希。每次鉴权对照当前密码状态，改密后该账号全部旧 token 失效；升级前不含标记的旧 token 需重新登录。此机制不等于通用 token 撤销列表。
 - 请求体为空或 JSON 损坏返回 400，Content-Type 不支持返回通用 415 提示，不再把认证错误提示为图片上传错误。
 - 在线训练参数沿用 `/training/options` 的统一契约，Java 保留原始 JSON 数字类型交由 Python 校验，拒绝额外字段、无效类型/范围和未支持组合。ownerId/ownerName 只从 Java 当前身份取得，浏览器不能指定。仅使用已有本地数据，不下载新数据集。

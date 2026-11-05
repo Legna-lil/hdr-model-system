@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS model (
     status        VARCHAR(16) NOT NULL DEFAULT 'DRAFT',
     weights_path  VARCHAR(255) NULL,
     checksum      VARCHAR(64) NULL,
-    created_by    INTEGER NOT NULL,
+    created_by    INTEGER NULL,
     created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted       INTEGER NOT NULL DEFAULT 0,

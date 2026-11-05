@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { auth } from '../stores/auth.js'
 import { changePassword } from '../api/index.js'
 import { passwordChangeErrors } from '../utils/auth-validation.js'
+import AccountCancellation from '../components/AccountCancellation.vue'
 
 const router = useRouter()
 const user = auth.user
@@ -65,4 +66,5 @@ async function submit() {
       </el-form>
     </section>
   </div>
+  <AccountCancellation />
 </template>

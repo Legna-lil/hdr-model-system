@@ -5,6 +5,7 @@ import com.hdr.backend.dto.AuthData.LoginRequest;
 import com.hdr.backend.dto.AuthData.RegisterRequest;
 import com.hdr.backend.dto.AuthData.AuthUserInfo;
 import com.hdr.backend.dto.AuthData.ChangePasswordRequest;
+import com.hdr.backend.dto.AuthData.DeactivateRequest;
 import com.hdr.backend.service.AuthService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -42,5 +43,11 @@ public class AuthController {
     public ApiResponse<?> password(@RequestAttribute("authUser") AuthUserInfo user, @RequestBody ChangePasswordRequest request) {
         auth.changePassword(user.id(), request);
         return new ApiResponse<>(200, "密码修改成功，请重新登录", false, null);
+    }
+
+    @PostMapping("/deactivate")
+    public ApiResponse<?> deactivate(@RequestAttribute("authUser") AuthUserInfo user, @RequestBody DeactivateRequest request) {
+        auth.deactivateSelf(user.id(), request);
+        return new ApiResponse<>(200, "账号已注销", false, null);
     }
 }

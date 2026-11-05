@@ -1,0 +1,82 @@
+package com.example.frontend_android.feature.recognition
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.frontend_android.data.ActiveModel
+import com.example.frontend_android.data.HdrRepository
+import com.example.frontend_android.data.Prediction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class RecognitionState(val strokes: List<List<InkPoint>> = emptyList(), val drawing: Boolean = false,
+                            val busy: Boolean = false, val result: Prediction? = null, val error: String? = null,
+                            val model: ActiveModel? = null, val modelMessage: String = "登录后查询当前模型")
+
+class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() {
+    private val ink = Drawing()
+    private val mutable = MutableStateFlow(RecognitionState())
+    val state = mutable.asStateFlow()
+    private var request: Job? = null
+    private var modelRequest: Job? = null
+    init {
+        viewModelScope.launch {
+            var previous = -1L
+            repository.sessions.state.collectLatest { session ->
+                if (previous != session.revision) {
+                    previous = session.revision
+                    request?.cancel()
+                    modelRequest?.cancel()
+                    ink.clear()
+                    mutable.value = RecognitionState()
+                }
+                if (session.user != null) refreshModel()
+            }
+        }
+    }
+    private fun edit(action: Drawing.() -> Unit, drawing: Boolean) {
+        request?.cancel()
+        ink.action()
+        mutable.update { it.copy(strokes = ink.strokes, drawing = drawing, result = null, error = null, busy = false) }
+    }
+    fun begin(x: Float, y: Float) = edit({ begin(x, y) }, true)
+    fun move(x: Float, y: Float) = edit({ move(x, y) }, true)
+    fun end() { ink.end(); mutable.update { it.copy(drawing = false) } }
+    fun cancelStroke() = edit({ cancelStroke() }, false)
+    fun undo() = edit({ undo() }, false)
+    fun clear() = edit({ clear() }, false)
+    fun refreshModel() {
+        modelRequest?.cancel()
+        mutable.update { it.copy(modelMessage = "正在查询当前模型…") }
+        modelRequest = viewModelScope.launch {
+            try {
+                val model = repository.activeModel()
+                mutable.update { it.copy(model = model, modelMessage = model?.name ?: "没有活跃模型") }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(model = null, modelMessage = e.message ?: "模型信息暂不可用") } }
+        }
+    }
+    fun recognize() {
+        if (mutable.value.busy || mutable.value.drawing) return
+        if (ink.isEmpty) { mutable.update { it.copy(error = "请先手写一个0–9数字") }; return }
+        val revision = ink.revision
+        val strokes = ink.strokes
+        mutable.update { it.copy(busy = true, result = null, error = null) }
+        request = viewModelScope.launch {
+            try {
+                val png = withContext(Dispatchers.Default) { InkRenderer.png(strokes) }
+                val result = repository.predict(png)
+                if (ink.revision == revision) mutable.update { it.copy(result = result) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (ink.revision == revision) mutable.update { it.copy(error = e.message ?: "识别失败，请重试") }
+            } finally { if (ink.revision == revision) mutable.update { it.copy(busy = false) } }
+        }
+    }
+}

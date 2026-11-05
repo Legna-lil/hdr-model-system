@@ -1,0 +1,84 @@
+package com.example.frontend_android.feature.recognition
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.frontend_android.ui.components.Section
+
+@Composable
+fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: RecognitionViewModel, login: () -> Unit) {
+    if (!loggedIn) {
+        Box(Modifier.fillMaxSize().padding(16.dp)) {
+            Section("开始手写识别") {
+                Text("登录后写下一个0–9数字，即可查看真实模型的识别结果。")
+                Button(onClick = login) { Text("前往我的 · 登录 / 注册") }
+            }
+        }
+    } else {
+        RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->
+            HandwritingPad(state.strokes, model::begin, model::move, model::end, model::cancelStroke, modifier)
+        }
+    }
+}
+
+/** Stateless screen: size is budgeted before drawing, so results never push below the fold. */
+@Composable
+fun RecognitionWorkspace(state: RecognitionState, onUndo: () -> Unit, onClear: () -> Unit,
+                         onRecognize: () -> Unit, onRefreshModel: () -> Unit,
+                         pad: @Composable (Modifier) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        val landscape = maxWidth >= 520.dp && maxWidth > maxHeight
+        val panelHeight = (maxHeight * .36f).coerceIn(180.dp, 224.dp)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusLine(state)
+            if (landscape) {
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DrawingArea(state, onUndo, onClear, onRecognize, Modifier.weight(1f).fillMaxHeight(), pad)
+                    PredictionDashboard(state, Modifier.weight(1f).fillMaxHeight(), onRefreshModel)
+                }
+            } else {
+                DrawingArea(state, onUndo, onClear, onRecognize, Modifier.weight(1f).fillMaxWidth(), pad)
+                PredictionDashboard(state, Modifier.fillMaxWidth().height(panelHeight), onRefreshModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawingArea(state: RecognitionState, onUndo: () -> Unit, onClear: () -> Unit,
+                        onRecognize: () -> Unit, modifier: Modifier, pad: @Composable (Modifier) -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val side = minOf(maxWidth, maxHeight, 300.dp)
+            pad(Modifier.size(side))
+        }
+        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onUndo, enabled = state.strokes.isNotEmpty() && !state.drawing,
+                modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("撤销", maxLines = 1) }
+            OutlinedButton(onClick = onClear, enabled = state.strokes.isNotEmpty(), modifier = Modifier.weight(1f).fillMaxHeight(),
+                contentPadding = PaddingValues(horizontal = 8.dp)) { Text("清空", maxLines = 1) }
+            Button(onClick = onRecognize, enabled = !state.busy && !state.drawing && state.strokes.isNotEmpty(),
+                modifier = Modifier.weight(1.2f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text(if (state.busy) "识别中…" else "开始识别", maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusLine(state: RecognitionState) {
+    var details by remember { mutableStateOf(false) }
+    val text = state.error ?: if (state.busy) "正在请求真实模型，请稍候…"
+        else if (state.model == null && state.result == null) state.modelMessage
+        else "手写一个0–9数字 · 清空后即可重新书写"
+    Text(text, Modifier.fillMaxWidth().height(28.dp).clickable { details = true },
+        style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    if (details) AlertDialog(onDismissRequest = { details = false }, title = { Text("识别提示") }, text = { Text(text) },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("知道了") } })
+}

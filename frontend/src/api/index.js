@@ -3,7 +3,7 @@ import { auth } from '../stores/auth.js'
 const http = axios.create({ baseURL: '/api', timeout: 15000 })
 http.interceptors.request.use(config => {
   const token = auth.getToken()
-  if (token && !['/auth/login', '/auth/register', '/health'].includes(config.url)) config.headers.Authorization = `Bearer ${token}`
+  if (token && !config.headers.Authorization && !['/auth/login', '/auth/register', '/health'].includes(config.url)) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 http.interceptors.response.use(response => { if (response.data.code !== 200) return Promise.reject(new Error(response.data.message)); return response.data.data }, error => {
@@ -24,6 +24,8 @@ export function predictDigit(file, signal) {
 export const getTrainingOptions = () => http.get('/training/options')
 export const getCurrentUser = () => http.get('/auth/me')
 export const changePassword = data => http.post('/auth/password', data)
+export const deactivateAccount = (data, token) => http.post('/auth/deactivate', data, { headers: { Authorization: `Bearer ${token}` } })
+export const deactivateUser = (id, token) => http.delete('/users/' + encodeURIComponent(id), { headers: { Authorization: `Bearer ${token}` } })
 export const createTrainingJob = parameters => http.post('/training/jobs', parameters)
 export const getTrainingJobs = () => http.get('/training/jobs')
 export const getTrainingJob = id => http.get('/training/jobs/' + encodeURIComponent(id))

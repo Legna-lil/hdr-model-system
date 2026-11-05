@@ -14,6 +14,13 @@ export function passwordChangeErrors(form) {
   return errors
 }
 
+export function cancellationErrors(form) {
+  const errors = {}
+  if (typeof form.password !== 'string' || !form.password.trim() || new TextEncoder().encode(form.password).length > 72) errors.password = '请输入有效的当前密码（UTF-8 不超过 72 字节）'
+  if (form.confirmation !== '注销') errors.confirmation = '请输入“注销”确认此操作'
+  return errors
+}
+
 export function tokenExpiry(token) {
   try {
     const { exp } = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))

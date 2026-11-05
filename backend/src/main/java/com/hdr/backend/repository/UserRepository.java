@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
@@ -85,5 +86,26 @@ public class UserRepository {
     public boolean updatePassword(long id, String previousHash, String newHash) {
         return jdbc.update("UPDATE sys_user SET password_hash = ?, updated_at = CURRENT_TIMESTAMP " +
                 "WHERE id = ? AND password_hash = ? AND deleted = 0 AND status = 1", newHash, id, previousHash) == 1;
+    }
+
+    @Transactional
+    public boolean deactivateSelf(long id, String passwordHash) {
+        jdbc.execute("PRAGMA defer_foreign_keys = ON");
+        boolean removed = jdbc.update("DELETE FROM sys_user WHERE id = ? AND password_hash = ? AND deleted = 0 AND status = 1", id, passwordHash) == 1;
+        if (removed) detachHistory(id);
+        return removed;
+    }
+
+    @Transactional
+    public boolean deactivateOrdinaryUser(long id) {
+        jdbc.execute("PRAGMA defer_foreign_keys = ON");
+        boolean removed = jdbc.update("DELETE FROM sys_user WHERE id = ? AND role = 'USER' AND deleted = 0", id) == 1;
+        if (removed) detachHistory(id);
+        return removed;
+    }
+
+    private void detachHistory(long id) {
+        jdbc.update("UPDATE model SET created_by = NULL WHERE created_by = ?", id);
+        jdbc.update("UPDATE recognition_record SET user_id = NULL WHERE user_id = ?", id);
     }
 }
