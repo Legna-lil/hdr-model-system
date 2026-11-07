@@ -35,18 +35,37 @@ async function submit() {
 
 <template>
   <section class="panel">
-    <h3>注销账号</h3>
-    <p class="muted">注销后将删除用户记录，PC 和手机端旧会话均失效。同名可重新注册为全新账号，不继承旧数据或权限；模型及识别历史保留并解除账号关联。</p>
-    <el-button type="danger" plain @click="open">注销我的账号</el-button>
-    <el-dialog v-model="visible" title="确认注销当前账号" width="min(480px, 92vw)" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @closed="clear">
-      <p>即将注销：<strong>{{ auth.user.value?.username }}</strong>。这不是退出登录，确认后将无法继续使用该账号。</p>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <el-form label-position="top" :disabled="busy" @submit.prevent="submit">
-        <el-form-item label="当前密码"><el-input v-model="form.password" type="password" show-password autocomplete="current-password" /></el-form-item>
-        <el-form-item label="输入“注销”确认"><el-input v-model="form.confirmation" placeholder="注销" autocomplete="off" /></el-form-item>
-        <el-button @click="visible = false">取消</el-button>
-        <el-button type="danger" native-type="submit" :loading="busy">确认注销账号</el-button>
-      </el-form>
-    </el-dialog>
+    <div class="panel-head">
+      <h2 class="panel-title">注销账号</h2>
+      <span class="panel-meta" style="color: var(--bad)">不可撤销</span>
+    </div>
+    <div class="panel-body row is-between" style="align-items: flex-start; gap: 24px">
+      <p class="prose">
+        注销将删除用户记录，PC 与手机端的旧会话立即失效。同名可重新注册为全新账号，不继承旧数据或权限；模型及识别历史保留并解除账号关联。
+      </p>
+      <el-button plain style="flex: none" @click="open">注销我的账号</el-button>
+    </div>
   </section>
+
+  <el-dialog v-model="visible" title="确认注销当前账号" width="min(480px, 92vw)" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @closed="clear">
+    <p style="margin-bottom: 14px">
+      即将注销：<strong>{{ auth.user.value?.username }}</strong>。这不是退出登录，确认后将无法继续使用该账号。
+    </p>
+    <div v-if="error" class="notice" role="alert" style="margin-bottom: 14px">
+      <span class="notice-mark" />
+      <div><b>无法注销</b><p class="muted" style="margin-top: 2px">{{ error }}</p></div>
+    </div>
+    <el-form label-position="top" :disabled="busy" @submit.prevent="submit">
+      <el-form-item label="当前密码">
+        <el-input v-model="form.password" type="password" show-password autocomplete="current-password" />
+      </el-form-item>
+      <el-form-item label="输入「注销」确认">
+        <el-input v-model="form.confirmation" placeholder="注销" autocomplete="off" />
+      </el-form-item>
+      <div class="row" style="justify-content: flex-end">
+        <el-button :disabled="busy" @click="visible = false">取消</el-button>
+        <el-button type="danger" native-type="submit" :loading="busy">确认注销账号</el-button>
+      </div>
+    </el-form>
+  </el-dialog>
 </template>

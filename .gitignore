@@ -8,3 +8,11 @@ model-service/.runtime/
 
 # Local SQLite database files
 backend/data/
+
+.dsh/
+.impeccable/
+.docx_extract.txt
+docs/报告模板及个人总结/
+docs/figures/
+docs/**.png
+docs/brainstorm.json

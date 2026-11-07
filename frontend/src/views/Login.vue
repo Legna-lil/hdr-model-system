@@ -36,27 +36,41 @@ async function submit() {
 </script>
 
 <template>
-  <div class="auth-wrap">
-    <el-card class="auth-card" shadow="never">
-      <div class="auth-brand"><b>H</b><div><h2>HDR Console</h2><p>手写数字识别系统 · 登录</p></div></div>
-      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @keyup.enter="submit">
-        <el-form-item label="用户名" prop="username"><el-input v-model="form.username" placeholder="请输入用户名" maxlength="32" clearable/></el-form-item>
-        <el-form-item label="密码" prop="password"><el-input v-model="form.password" type="password" show-password placeholder="请输入密码"/></el-form-item>
-        <el-button class="auth-submit" type="primary" :loading="loading" @click="submit">登 录</el-button>
-      </el-form>
-      <div class="auth-links"><RouterLink to="/register">还没有账号？立即注册</RouterLink><RouterLink class="auth-back" to="/">返回控制台</RouterLink></div>
-    </el-card>
+  <div class="auth">
+    <aside class="auth-side">
+      <RouterLink class="brand" to="/" style="color: var(--rail-ink)">
+        <span class="brand-mark">H</span>
+        <span class="brand-text"><b>HDR Console</b><small>手写数字识别系统</small></span>
+      </RouterLink>
+      <div class="auth-message">
+        <b>训练、评估、登记、识别，<br>记在同一条记录里。</b>
+        <p>本地 LeNet 推理、真实训练历史与 SQLite 账号。演示数据始终单独标注，不冒充真实使用量。</p>
+      </div>
+      <div class="auth-facts">
+        <span>WEEK 01 · 本地开发环境</span>
+        <span>Vue 3 · Spring Boot · FastAPI</span>
+      </div>
+    </aside>
+
+    <main class="auth-main">
+      <div class="auth-form">
+        <h1>登录</h1>
+        <p class="auth-sub">使用课程项目账号进入管理控制台</p>
+        <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @keyup.enter="submit">
+          <el-form-item label="用户名" prop="username">
+            <el-input v-model="form.username" placeholder="请输入用户名" maxlength="32" clearable />
+          </el-form-item>
+          <el-form-item label="密码" prop="password">
+            <el-input v-model="form.password" type="password" show-password placeholder="请输入密码" />
+          </el-form-item>
+          <el-button class="auth-submit" type="primary" :loading="loading" @click="submit">登录</el-button>
+        </el-form>
+        <div class="auth-links">
+          <RouterLink to="/register">还没有账号？注册</RouterLink>
+          <RouterLink to="/">返回控制台</RouterLink>
+        </div>
+        <p class="muted" style="margin-top: 14px">没有默认管理员；首次使用请先注册账号，再由维护者在数据库中提升角色。</p>
+      </div>
+    </main>
   </div>
 </template>
-
-<style scoped>
-.auth-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#eef3fc 0%,#f4f6fa 45%,#e8f0fb 100%);padding:24px}
-.auth-card{width:420px;max-width:100%;border-radius:14px;border:1px solid #e8ecf3;box-shadow:0 12px 40px rgba(35,50,74,.08)}
-.auth-brand{display:flex;align-items:center;gap:12px}
-.auth-brand b{background:#4676ed;color:#fff;border-radius:12px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:24px}
-.auth-brand h2{margin:0;font-size:20px}
-.auth-brand p{margin:2px 0 0;color:#8b96a9;font-size:12px}
-.auth-submit{width:100%;margin-top:4px}
-.auth-links{margin-top:16px;display:flex;justify-content:space-between;font-size:13px;color:#66738a}
-.auth-back{color:#98a1b3}
-</style>

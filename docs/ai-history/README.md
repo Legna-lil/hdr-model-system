@@ -12,6 +12,7 @@
 
 | 日期 | 任务 | 记录 |
 | --- | --- | --- |
+| 2026-11-07 | PC 管理端界面重构：索引卡设计系统、统一排版与任务选择式监控 | [ui-redesign](2026-11-07-ui-redesign.md) |
 | 2026-11-04～11-05 | 注册登录、鉴权、个人中心、改密及账号实体删除 | [auth-and-account](2026-11-05-auth-and-account.md) |
 | 2026-11-05 | Kotlin/Compose手机端：手写识别、账号与服务设置 | [android-client](2026-11-05-android-client.md) |
 | 2026-11-05 | 真实在线训练、任务监控/取消、模型登记与归属隔离 | [online-training](2026-11-05-online-training.md) |

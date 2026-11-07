@@ -1,0 +1,25 @@
+data:
+  allow_download: false
+  batch_size: 64
+  cache_dir: E:\Github\hdr-model-system\model-service\data\mnist
+  dataset_id: mnist
+  normalize_mean: 0.1387
+  normalize_std: 0.3881
+  num_workers: 0
+  test_batch_size: 256
+device: cpu
+experiment:
+  name: train_f1306425947b4f37acfb4312b1ba05fa
+  output_dir: E:\Github\hdr-model-system\model-service\runs\online
+  seed: 42
+model:
+  dropout: 0.3
+  name: lenet
+  num_classes: 10
+training:
+  epochs: 20
+  lr: 0.001
+  optimizer: adam
+  scheduler:
+    type: cosine
+  weight_decay: 0.0

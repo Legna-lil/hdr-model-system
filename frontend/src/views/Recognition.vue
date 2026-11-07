@@ -1,7 +1,10 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { predictDigit } from '../api'
+import PageHeader from '../components/PageHeader.vue'
+import SourceMark from '../components/SourceMark.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const canvas = ref(null)
 const loading = ref(false)
@@ -69,7 +72,7 @@ async function recognize() {
 }
 onMounted(() => {
   context = canvas.value.getContext('2d')
-  context.strokeStyle = '#17243d'
+  context.strokeStyle = '#171a18'
   context.lineWidth = 18
   context.lineCap = 'round'
   context.lineJoin = 'round'
@@ -79,51 +82,102 @@ onBeforeUnmount(invalidate)
 </script>
 
 <template>
-  <div class="two-columns">
-    <section class="panel">
-      <h3>手写输入</h3>
-      <p class="muted">使用鼠标或触控笔书写一个数字（0–9），通过本地 LeNet 模型识别</p>
-      <div class="canvas-wrap">
-        <canvas ref="canvas" width="320" height="320" aria-label="手写数字输入画布"
-          @pointerdown="start" @pointermove="move" @pointerup="drawing = false"
-          @pointercancel="drawing = false" @lostpointercapture="drawing = false" />
-      </div>
-      <div class="canvas-actions">
-        <el-button @click="clear">清空画布</el-button>
-        <el-button type="primary" :loading="loading" @click="recognize">{{ loading ? '正在识别' : '识别数字' }}</el-button>
-      </div>
-      <p class="muted">清空或重新绘制会取消等待并清除旧结果。图片仅用于本次推理。</p>
-    </section>
-    <section class="panel" :aria-busy="loading">
-      <div class="panel-head"><h3>识别结果</h3><el-tag type="success">真实模型推理</el-tag></div>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <div v-loading="loading" class="prediction-body">
-        <template v-if="result">
-          <div class="prediction-digit">{{ result.prediction }}</div>
-          <el-descriptions :column="1" border>
-            <el-descriptions-item label="置信度">{{ (result.confidence * 100).toFixed(2) }}%</el-descriptions-item>
-            <el-descriptions-item label="模型标识">{{ result.modelId }}</el-descriptions-item>
-          </el-descriptions>
-          <h3 class="probability-title">分类概率</h3>
-          <div v-for="(probability, digit) in result.probabilities" :key="digit" class="probability-row">
-            <span>{{ digit }}</span>
-            <el-progress :percentage="Number((probability * 100).toFixed(2))"
-              :color="digit === result.prediction ? '#21b39a' : '#4676ed'" :stroke-width="10"
-              :format="value => value.toFixed(2) + '%'" />
+  <PageHeader title="数字识别" desc="用鼠标或触控笔写一个 0–9 的数字，请求经 Spring Boot 转发给本地 LeNet 模型。">
+    <template #actions><SourceMark kind="real" text="真实模型推理" /></template>
+  </PageHeader>
+
+  <div class="page-body">
+    <div class="split is-narrow">
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">手写输入</h2>
+          <span class="panel-meta mono">画布 320 × 320</span>
+        </div>
+        <div class="canvas-stage">
+          <canvas
+            ref="canvas"
+            width="320"
+            height="320"
+            aria-label="手写数字输入画布"
+            @pointerdown="start"
+            @pointermove="move"
+            @pointerup="drawing = false"
+            @pointercancel="drawing = false"
+            @lostpointercapture="drawing = false"
+          />
+        </div>
+        <div class="canvas-actions">
+          <el-button @click="clear">清空画布</el-button>
+          <el-button type="primary" :loading="loading" @click="recognize">
+            {{ loading ? '正在识别' : '识别数字' }}
+          </el-button>
+        </div>
+        <div class="panel-foot">
+          <span>重新绘制或清空会取消等待并清除旧结果。</span>
+          <span class="mono">图片仅用于本次推理</span>
+        </div>
+      </section>
+
+      <section class="panel" :aria-busy="loading">
+        <div class="panel-head">
+          <h2 class="panel-title">识别结果</h2>
+          <span v-if="result" class="panel-meta mono">{{ result.modelId }}</span>
+        </div>
+
+        <div v-if="error" class="notice" role="alert" style="margin: 16px">
+          <span class="notice-mark" />
+          <div><b>识别失败</b><p class="muted" style="margin-top: 2px">{{ error }}</p></div>
+        </div>
+
+        <div v-else-if="loading" class="panel-body">
+          <div class="loading-line" role="progressbar" aria-label="正在识别" />
+          <p class="muted" style="margin-top: 14px">正在调用本地模型服务…</p>
+        </div>
+
+        <div v-else-if="result" class="panel-body">
+          <div class="prediction">
+            <span class="prediction-digit">{{ result.prediction }}</span>
+            <div class="prediction-meta">
+              <span>置信度</span>
+              <b>{{ (result.confidence * 100).toFixed(2) }}%</b>
+              <span>模型标识</span>
+              <span class="mono">{{ result.modelId }}</span>
+            </div>
           </div>
-        </template>
-        <el-empty v-else :description="loading ? '正在调用本地模型服务' : '书写数字后点击识别'" />
-      </div>
-      <p class="muted">置信度为模型分类概率，不代表结果一定正确；MNIST 测试准确率不等于网页手写识别准确率。</p>
-    </section>
+
+          <div class="row is-between" style="margin-top: 14px">
+            <span class="label">十类概率</span>
+            <span class="mono muted">argmax = {{ result.prediction }}</span>
+          </div>
+          <div class="prob-list">
+            <div
+              v-for="(probability, digit) in result.probabilities"
+              :key="digit"
+              class="prob-row"
+              :class="{ 'is-top': digit === result.prediction }"
+            >
+              <span class="k">{{ digit }}</span>
+              <span class="prob-track"><i class="prob-fill" :style="{ width: Math.max(probability * 100, 0.4) + '%' }" /></span>
+              <span class="v">{{ (probability * 100).toFixed(2) }}%</span>
+            </div>
+          </div>
+          <p class="muted" style="margin-top: 14px">
+            置信度是模型输出的分类概率，不代表结果一定正确；MNIST 测试准确率不等于网页手写识别准确率。
+          </p>
+        </div>
+
+        <div v-else class="empty" style="padding: 40px 20px">
+          <AppIcon name="recognition" :size="20" />
+          <b style="margin-top: 6px">还没有识别结果</b>
+          <p>在左侧画布写一个数字，然后点击「识别数字」。</p>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.prediction-body { min-height: 260px; }
-.prediction-digit { font-size: 76px; font-weight: 650; text-align: center; color: #4676ed; line-height: 1.5; }
-.probability-title { margin-top: 24px; }
-.probability-row { display: flex; gap: 14px; align-items: center; margin: 10px 0; }
-.probability-row > span { width: 16px; }
-.probability-row .el-progress { flex: 1; }
+.canvas-stage canvas {
+  width: min(360px, 100%);
+}
 </style>
