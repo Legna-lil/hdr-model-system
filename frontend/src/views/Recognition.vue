@@ -72,7 +72,7 @@ async function recognize() {
 }
 onMounted(() => {
   context = canvas.value.getContext('2d')
-  context.strokeStyle = '#171a18'
+  context.strokeStyle = '#12203a'
   context.lineWidth = 18
   context.lineCap = 'round'
   context.lineJoin = 'round'
