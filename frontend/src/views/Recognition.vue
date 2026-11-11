@@ -135,6 +135,7 @@ onBeforeUnmount(invalidate)
         </div>
 
         <div v-else-if="result" class="panel-body">
+          <el-alert v-if="result.historySaved === false" title="识别完成，但历史保存失败，请联系管理员查看后端日志。" type="warning" :closable="false" show-icon />
           <div class="prediction">
             <span class="prediction-digit">{{ result.prediction }}</span>
             <div class="prediction-meta">

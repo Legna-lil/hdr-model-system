@@ -6,6 +6,7 @@ import RemoteState from '../components/RemoteState.vue'
 import PageHeader from '../components/PageHeader.vue'
 import SourceMark from '../components/SourceMark.vue'
 import DataChart from '../components/DataChart.vue'
+import { createHistoryLoader, formatHistoryTime } from '../utils/recognition-history.js'
 
 const { data, loading, error, reload } = useRemote(api.statistics)
 const digits = Array.from({ length: 10 }, (_, index) => String(index))
@@ -14,20 +15,9 @@ const total = data => (data?.recognitionTrend || []).reduce((sum, value) => sum 
 const history = ref({ items: [], page: 1, size: 10, total: 0 })
 const historyLoading = ref(false)
 const historyError = ref('')
-async function loadHistory() {
-  historyLoading.value = true
-  historyError.value = ''
-  try {
-    history.value = await getRecognitionRecords(history.value.page, history.value.size)
-  } catch (e) {
-    historyError.value = e.message
-  } finally {
-    historyLoading.value = false
-  }
-}
+const loadHistory = createHistoryLoader(getRecognitionRecords, history, historyLoading, historyError)
 function changePage(page) {
-  history.value.page = page
-  loadHistory()
+  loadHistory(page)
 }
 onMounted(loadHistory)
 </script>
@@ -97,7 +87,12 @@ onMounted(loadHistory)
         </div>
       </div>
       <el-table v-loading="historyLoading" :data="history.items" empty-text="暂无识别历史">
-        <el-table-column prop="createdAt" label="时间" min-width="170" />
+        <el-table-column label="时间（北京时间）" min-width="180">
+          <template #default="{ row }">{{ formatHistoryTime(row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column label="来源" width="90">
+          <template #default="{ row }">{{ row.clientType === 'ANDROID' ? '安卓' : row.clientType === 'WEB' ? '网页' : row.clientType }}</template>
+        </el-table-column>
         <el-table-column label="数字" width="80">
           <template #default="{ row }">{{ row.predictedDigit == null ? '—' : row.predictedDigit }}</template>
         </el-table-column>

@@ -51,3 +51,38 @@
 现象：数据库已有识别记录，但统计页仍报“历史加载失败 / 服务器内部错误”。定位为 SQLite `confidence` 列为 NUMERIC 亲和，整数值置信度（如 1.0）会被自动存成 INTEGER；查询映射器按 `(Double) getObject("confidence")` 强转，遇 Integer 抛 `ClassCastException`，被全局异常处理器转成 500。此前测试用 0.9 等小数，未覆盖该情况。
 
 处理：`RecognitionRecordRepository` 的行映射改为对 `predicted_digit`、`confidence` 用 `Number` 安全转换（`intValue`/`doubleValue`），并新增 `confidence=1.0` 的回归测试。后端 37 项测试通过；用户重启后端即可正常显示。
+
+## 7. 同日追加：识别历史问题验证与修复
+
+### 目标与复现
+
+验证代码审查提出的问题，仅修复能够确认的问题，补上预测、保存、查询的完整回归链路。
+
+- 修复前后端针对性测试：13 项中出现 2 个断言失败、3 个缺失保存状态字段错误。确认 Android 请求的成功/失败记录均被写成 WEB；`page=1073741825&size=20` 发生 int 溢出，错误返回已有第一页记录。
+- 前端把原查询逻辑提取后运行行为测试，3 项均失败：旧请求覆盖新页、旧错误污染新结果、UTC 时间没有转换。修复后同组测试通过。
+- 原预测接口测试使用未登记的 `test-model`，只断言推理响应；历史测试直接插入记录，未验证预测后真实落库。本次补齐该测试缺口。
+
+### 修改内容
+
+- `RecognitionService` 不再静默忽略历史写入失败，记录包含用户 ID、模型/来源、成功状态的 WARN 日志；不记录图片、密码或 Token。
+- 成功推理响应新增 `historySaved`，落库失败时仍返回实际识别结果，PC/Android 明确提示“历史保存失败”。上游传回的保存状态不会被直接信任，由 Java 实际写入结果决定。
+- `RecognitionController` 接收 `X-Client-Type`，仅允许 WEB/ANDROID，缺省 WEB；Android 上传 PNG 时发送 ANDROID，成功与失败记录均保留来源；统计页新增来源列。来源字段不参与权限判断。
+- 分页偏移改为 long 运算；前端只允许最新请求修改数据、错误和加载状态。
+- SQLite 时间继续存 UTC，统计页转换为北京时间并标注；不修改或重新解释既有数据。
+- 新增数据库触发器故障注入测试：主动拒绝写入，确认推理结果保留、保存状态为 false、成功/失败保存异常均有日志，测试后移除触发器。
+- 正常预测使用内置模型标识，经 HTTP 上传→模拟 Python HTTP 服务→真实 SQLite→历史 HTTP 查询，验证当前用户记录、模型与概率。这里的 Python 返回值为测试夹具，不是实际模型准确率实验。
+
+### 实际验证与限制
+
+- 后端完整测试两轮均通过 41 项（0 失败、0 错误、0 跳过），最终一轮包含新增 HTTP 历史查询断言。命令：在 backend 下使用 Java 21，`mvnw.cmd -o -B -ntp -Dmaven.repo.local=target/local-maven/repository -DargLine=-Djdk.net.unixdomain.tmpdir=. test`；最终日志 `backend/target/recognition-review-final.log`（忽略的构建目录）。
+- 前端 Node 全部 11 项通过；Vite 构建成功，仍提示部分产物超过 500 kB。
+- 沙箱首次禁止 Java 回环连接，允许本机临时端口后执行后端测试；所有测试使用 `backend/target` 数据库，不操作开发账号库。
+- Android 离线 `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` 通过：6 项单元测试、Debug APK 构建成功，Lint 为 0 errors / 15 warnings。沿用现有 Gradle、依赖及项目本地缓存，没有修改构建配置或新增依赖。日志 `frontend_android/.gradle/recognition-history-verification.log`（忽略目录）。
+- 本次没有执行浏览器人工操作或 Android 设备仪器测试；ADB 的只读设备查询因本地守护连接失败而未取得设备列表，不能宣称完成手机实机联调。后端推理上游使用临时 HTTP 测试服务，没有运行 Python 模型或评估准确率。
+- 测试服务随测试进程退出；Android 本次 Gradle daemon 日志确认正常退出，删除本次生成的零字节 socket 临时文件。不重启或终止用户自行启动的服务。
+
+### 遗留限制
+
+- 数据库不可写时只做提示与日志，不提供自动补写、队列或无限重试，历史仍可能缺失。
+- 旧记录的 WEB 来源无法可靠反推是否来自 Android，不批量改写。
+- 仍只登记当前内置推理模型；统计图表仍为明确标注的演示数据，未在本次改为真实聚合。

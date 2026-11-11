@@ -2,7 +2,10 @@ package com.hdr.backend.dto;
 
 import java.util.List;
 
-public record Prediction(int prediction, double confidence, List<Double> probabilities, String modelId) {
+public record Prediction(int prediction, double confidence, List<Double> probabilities, String modelId, Boolean historySaved) {
+    public Prediction(int prediction, double confidence, List<Double> probabilities, String modelId) {
+        this(prediction, confidence, probabilities, modelId, null);
+    }
     public boolean valid() {
         if (prediction < 0 || prediction > 9 || !Double.isFinite(confidence) || confidence < 0 || confidence > 1
             || modelId == null || modelId.isBlank() || probabilities == null || probabilities.size() != 10) return false;

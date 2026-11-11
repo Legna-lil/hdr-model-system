@@ -66,7 +66,8 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
             && confidence.isFinite() && confidence in 0f..1f && model.isNotBlank()
             && kotlin.math.abs(probabilities.sum() - 1f) < 0.001f
             && kotlin.math.abs(confidence - probabilities[digit]) < 0.001f) { "模型返回的识别数据不完整" }
-        return Prediction(digit, confidence, probabilities, model)
+        return Prediction(digit, confidence, probabilities, model,
+            if (value.isNull("historySaved")) null else value.getBoolean("historySaved"))
     }
     private fun user(value: JSONObject): User {
         val user = User(value.getLong("id"), value.getString("username"), value.optString("nickname").takeUnless { it.isBlank() || it == "null" }, value.getString("role"))

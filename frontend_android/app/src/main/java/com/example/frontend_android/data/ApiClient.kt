@@ -27,6 +27,7 @@ class ApiClient {
                 connection.setRequestProperty("Authorization", "Bearer $token")
             }
             if (png != null) {
+                connection.setRequestProperty("X-Client-Type", "ANDROID")
                 val boundary = "hdr-${UUID.randomUUID()}"
                 connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 connection.doOutput = true

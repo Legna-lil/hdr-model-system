@@ -41,7 +41,7 @@ public class RecognitionRecordRepository {
                         rs.getLong("latency_ms"),
                         rs.getString("client_type"),
                         rs.getString("created_at")),
-                userId, size, (page - 1) * size);
+                userId, size, (page - 1L) * size);
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id = ?", Long.class, userId);
         return new RecognitionRecordPage(items, page, size, total == null ? 0L : total);
     }

@@ -13,14 +13,20 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import static org.assertj.core.api.Assertions.assertThat;
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties="app.db.path=target/api-regression-users.db")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@ExtendWith(OutputCaptureExtension.class)
 class RecognitionApiTests extends AuthenticatedApiTest {
     static HttpServer python;
     static AtomicInteger calls = new AtomicInteger();
     static java.util.concurrent.atomic.AtomicReference<String> upgradeHeader = new java.util.concurrent.atomic.AtomicReference<>();
     static AtomicInteger upstreamStatus = new AtomicInteger(200);
+    static java.util.concurrent.atomic.AtomicReference<String> model = new java.util.concurrent.atomic.AtomicReference<>("lenet-mnist-001");
     @Value("${local.server.port}") int port;
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws IOException {
@@ -30,7 +36,7 @@ class RecognitionApiTests extends AuthenticatedApiTest {
             upgradeHeader.set(exchange.getRequestHeaders().getFirst("Upgrade"));
             String requestBody = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             if (!requestBody.contains("image-fixture") || !requestBody.contains("name=\"file\"")) { exchange.sendResponseHeaders(400, -1); exchange.close(); return; }
-            String result = "{\"prediction\":7,\"confidence\":0.9,\"probabilities\":[0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.9,0.02,0.01],\"modelId\":\"test-model\"}";
+            String result = "{\"prediction\":7,\"confidence\":0.9,\"probabilities\":[0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.9,0.02,0.01],\"modelId\":\"" + model.get() + "\"}";
             byte[] content = result.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(upstreamStatus.get(), content.length);
@@ -42,16 +48,56 @@ class RecognitionApiTests extends AuthenticatedApiTest {
     }
     @AfterAll static void stop() { python.stop(0); }
     HttpResponse<String> predict(String type, String data) throws Exception {
+        return predict(type, data, "WEB");
+    }
+    HttpResponse<String> predict(String type, String data, String clientType) throws Exception {
         String body = "--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"digit.png\"\r\nContent-Type: " + type + "\r\n\r\n" + data + "\r\n--boundary--\r\n";
         return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/recognition/predict"))
-            .timeout(Duration.ofSeconds(5)).header("Authorization", "Bearer " + token).header("Content-Type", "multipart/form-data; boundary=boundary")
+            .timeout(Duration.ofSeconds(5)).header("Authorization", "Bearer " + token).header("X-Client-Type", clientType).header("Content-Type", "multipart/form-data; boundary=boundary")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
     @Order(1) @Test void forwardsImageAndReturnsNonDemoPrediction() throws Exception {
         var result = predict("image/png", "image-fixture");
         assertThat(result.statusCode()).isEqualTo(200);
         assertThat(upgradeHeader.get()).isNull();
-        assertThat(result.body()).contains("\"demo\":false", "\"prediction\":7", "test-model");
+        assertThat(result.body()).contains("\"demo\":false", "\"prediction\":7", "lenet-mnist-001");
+        assertThat((Boolean) JsonPath.read(result.body(), "$.data.historySaved")).isTrue();
+        long uid = auth.authenticate("Bearer " + token).id();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id=? AND success=1 AND predicted_digit=7", Integer.class, uid)).isEqualTo(1);
+        var history = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + port + "/api/recognition/records"))
+                .header("Authorization", "Bearer " + token).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(history.statusCode()).isEqualTo(200);
+        assertThat((Integer) JsonPath.read(history.body(), "$.data.total")).isEqualTo(1);
+        assertThat((String) JsonPath.read(history.body(), "$.data.items[0].modelId")).isEqualTo("lenet-mnist-001");
+        assertThat((String) JsonPath.read(history.body(), "$.data.items[0].probabilities")).contains("0.9");
+    }
+    @Order(4) @Test void androidSuccessAndFailureKeepTheirClientSource() throws Exception {
+        assertThat(predict("image/png", "image-fixture", "ANDROID").statusCode()).isEqualTo(200);
+        assertThat(predict("image/png", "", "ANDROID").statusCode()).isEqualTo(400);
+        long uid = auth.authenticate("Bearer " + token).id();
+        assertThat(jdbc.queryForList("SELECT client_type FROM recognition_record WHERE user_id=?", String.class, uid)).containsExactly("ANDROID", "ANDROID");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id=? AND success=0 AND predicted_digit IS NULL AND confidence IS NULL", Integer.class, uid)).isEqualTo(1);
+    }
+    @Order(5) @Test void databaseWriteFailureWarnsWithoutDiscardingPrediction(CapturedOutput output) throws Exception {
+        jdbc.execute("CREATE TRIGGER reject_history_test BEFORE INSERT ON recognition_record BEGIN SELECT RAISE(FAIL, 'fixture write failure'); END");
+        try {
+            var response = predict("image/png", "image-fixture");
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat((Integer) JsonPath.read(response.body(), "$.data.prediction")).isEqualTo(7);
+            assertThat((Boolean) JsonPath.read(response.body(), "$.data.historySaved")).isFalse();
+            assertThat(output.getOut()).contains("Recognition history write failed");
+            assertThat(predict("image/png", "").statusCode()).isEqualTo(400);
+            assertThat(output.getOut()).contains("success=false");
+        } finally { jdbc.execute("DROP TRIGGER reject_history_test"); }
+    }
+    @Order(6) @Test void unknownModelIsReportedAsUnsavedHistory() throws Exception {
+        model.set("unregistered-fixture-model");
+        try {
+            var response = predict("image/png", "image-fixture");
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat((Boolean) JsonPath.read(response.body(), "$.data.historySaved")).isFalse();
+        } finally { model.set("lenet-mnist-001"); }
     }
     @Order(2) @Test void rejectsInvalidAndEmptyFilesBeforeCallingPython() throws Exception {
         int before = calls.get();

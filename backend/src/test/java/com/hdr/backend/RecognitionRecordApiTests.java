@@ -79,6 +79,15 @@ class RecognitionRecordApiTests extends AuthenticatedApiTest {
     }
 
     @Test
+    void veryLargePageDoesNotWrapBackToFirstPage() throws Exception {
+        long uid = auth.authenticate("Bearer " + token).id();
+        records.insert(uid, models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID), "WEB", 2, 1.0, "[1.0]", 6, 1, null);
+        var response = get("/api/recognition/records?page=1073741825&size=20", token);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat((Integer) JsonPath.read(response.body(), "$.data.items.length()")).isZero();
+    }
+
+    @Test
     void wholeNumberConfidenceIsReadAsDouble() throws Exception {
         long uid = auth.authenticate("Bearer " + token).id();
         long modelId = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);

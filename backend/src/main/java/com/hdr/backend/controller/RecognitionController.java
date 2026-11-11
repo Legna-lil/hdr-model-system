@@ -19,8 +19,13 @@ public class RecognitionController {
     public RecognitionController(RecognitionService service, RecognitionRecordRepository records) { this.service = service; this.records = records; }
 
     @PostMapping(value = "/predict", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ApiResponse<Prediction> predict(@RequestParam("file") MultipartFile file, @RequestAttribute("authUser") AuthUserInfo user) {
-        return new ApiResponse<>(200, "识别完成", false, service.predict(file, user.id()));
+    public ApiResponse<Prediction> predict(@RequestParam("file") MultipartFile file,
+                                          @RequestHeader(value = "X-Client-Type", defaultValue = "WEB") String clientType,
+                                          @RequestAttribute("authUser") AuthUserInfo user) {
+        if (!clientType.equals("WEB") && !clientType.equals("ANDROID"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "X-Client-Type 必须为 WEB 或 ANDROID");
+        Prediction result = service.predict(file, user.id(), clientType);
+        return new ApiResponse<>(200, Boolean.FALSE.equals(result.historySaved()) ? "识别完成，但历史保存失败" : "识别完成", false, result);
     }
 
     @GetMapping("/records")

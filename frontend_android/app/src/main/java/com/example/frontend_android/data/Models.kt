@@ -1,7 +1,7 @@
 package com.example.frontend_android.data
 
 data class User(val id: Long, val username: String, val nickname: String?, val role: String)
-data class Prediction(val digit: Int, val confidence: Float, val probabilities: List<Float>, val modelId: String)
+data class Prediction(val digit: Int, val confidence: Float, val probabilities: List<Float>, val modelId: String, val historySaved: Boolean? = null)
 data class ActiveModel(val id: String, val name: String)
 data class Session(val server: String = "http://10.0.2.2:8080", val token: String? = null,
                    val user: User? = null, val revision: Long = 0)

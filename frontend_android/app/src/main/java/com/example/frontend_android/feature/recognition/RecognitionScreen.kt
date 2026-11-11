@@ -74,6 +74,7 @@ private fun DrawingArea(state: RecognitionState, onUndo: () -> Unit, onClear: ()
 private fun StatusLine(state: RecognitionState) {
     var details by remember { mutableStateOf(false) }
     val text = state.error ?: if (state.busy) "正在请求真实模型，请稍候…"
+        else if (state.result?.historySaved == false) "识别完成，但历史保存失败，请联系管理员查看后端日志。"
         else if (state.model == null && state.result == null) state.modelMessage
         else "手写一个0–9数字 · 清空后即可重新书写"
     Text(text, Modifier.fillMaxWidth().height(28.dp).clickable { details = true },

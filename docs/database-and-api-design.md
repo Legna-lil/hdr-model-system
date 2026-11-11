@@ -190,7 +190,10 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - Python 不可用或任务请求超时返回明确503，不回退演示数据。提交超时意味着结果不确定，应先刷新任务列表再决定是否重试。进度按完整 Epoch 计算，前端每2秒轮询。
 - `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
 - `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
+- 识别来源请求头 `X-Client-Type` 接受 `WEB` / `ANDROID`，缺省 `WEB`，其他值 400；该字段仅用于来源展示，不作为权限依据。Android 上传 PNG 时发送 `ANDROID`。
+- 识别成功响应新增 `data.historySaved`：`true` 表示历史已落库，`false` 表示识别成功但历史未保存；PC 与 Android 保留结果并显示保存失败提示。写入异常记录 WARN 日志；推理失败时保留原错误响应，历史写入失败另记日志，不改写成识别成功。未增加自动重试或持久化队列，不保证数据库故障期间的历史能够补写。
 - `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。
+- 分页偏移使用 64 位运算，超出记录范围返回空列表；`createdAt` 沿用 SQLite 的 UTC 字符串（`YYYY-MM-DD HH:mm:ss`），PC 明确转为北京时间显示。既有记录不迁移，不把旧 UTC 时间改存为本地时间。
 - 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。
 
 ## 8. 尚未实现（规划）

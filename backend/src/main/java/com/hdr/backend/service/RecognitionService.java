@@ -15,9 +15,12 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Service
 public class RecognitionService {
+    private static final Logger log = LoggerFactory.getLogger(RecognitionService.class);
     private final RestClient client;
     private final RecognitionRecordRepository records;
     private final ModelRepository models;
@@ -35,17 +38,17 @@ public class RecognitionService {
         this.models = models;
     }
 
-    public Prediction predict(MultipartFile file, long userId) {
+    public Prediction predict(MultipartFile file, long userId, String clientType) {
         long started = System.currentTimeMillis();
         try {
             Prediction result = doPredict(file);
-            recordSuccess(userId, result, started);
-            return result;
+            boolean saved = recordSuccess(userId, clientType, result, started);
+            return new Prediction(result.prediction(), result.confidence(), result.probabilities(), result.modelId(), saved);
         } catch (ResponseStatusException e) {
-            recordFailure(userId, started, String.valueOf(e.getStatusCode().value()));
+            recordFailure(userId, clientType, started, String.valueOf(e.getStatusCode().value()));
             throw e;
         } catch (RuntimeException e) {
-            recordFailure(userId, started, "500");
+            recordFailure(userId, clientType, started, "500");
             throw e;
         }
     }
@@ -83,20 +86,26 @@ public class RecognitionService {
         }
     }
 
-    private void recordSuccess(long userId, Prediction result, long started) {
+    private boolean recordSuccess(long userId, String clientType, Prediction result, long started) {
         try {
             long modelId = models.resolveModelId(result.modelId());
-            records.insert(userId, modelId, "WEB", result.prediction(), result.confidence(),
+            records.insert(userId, modelId, clientType, result.prediction(), result.confidence(),
                     probabilitiesJson(result.probabilities()), System.currentTimeMillis() - started, 1, null);
-        } catch (RuntimeException ignored) {
+            return true;
+        } catch (RuntimeException error) {
+            log.warn("Recognition history write failed: userId={}, modelId={}, clientType={}, success=true",
+                    userId, result.modelId(), clientType, error);
+            return false;
         }
     }
 
-    private void recordFailure(long userId, long started, String errorCode) {
+    private void recordFailure(long userId, String clientType, long started, String errorCode) {
         try {
             long modelId = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);
-            records.insert(userId, modelId, "WEB", null, null, null, System.currentTimeMillis() - started, 0, errorCode);
-        } catch (RuntimeException ignored) {
+            records.insert(userId, modelId, clientType, null, null, null, System.currentTimeMillis() - started, 0, errorCode);
+        } catch (RuntimeException error) {
+            log.warn("Recognition history write failed: userId={}, clientType={}, success=false, errorCode={}",
+                    userId, clientType, errorCode, error);
         }
     }
 
