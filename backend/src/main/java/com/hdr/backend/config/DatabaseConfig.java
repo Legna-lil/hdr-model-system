@@ -23,6 +23,12 @@ public class DatabaseConfig {
     }
 
     @Bean
+    @DependsOnDatabaseInitialization
+    public InitializingBean recognitionRecordMigration(DataSource source) {
+        return () -> RecognitionRecordMigration.migrate(source);
+    }
+
+    @Bean
     public DataSource dataSource(@Value("${app.db.path:data/hdr-users.db}") String dbPath) throws IOException {
         Path db = Path.of(dbPath).toAbsolutePath().normalize();
         Path parent = db.getParent();

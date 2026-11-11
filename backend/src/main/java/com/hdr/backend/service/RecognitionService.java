@@ -1,8 +1,11 @@
 package com.hdr.backend.service;
 
 import com.hdr.backend.dto.Prediction;
+import com.hdr.backend.repository.ModelRepository;
+import com.hdr.backend.repository.RecognitionRecordRepository;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.*;
@@ -16,17 +19,38 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class RecognitionService {
     private final RestClient client;
+    private final RecognitionRecordRepository records;
+    private final ModelRepository models;
 
     public RecognitionService(@Value("${model-service.base-url}") String baseUrl,
                               @Value("${model-service.connect-timeout-ms:2000}") int connectTimeout,
-                              @Value("${model-service.read-timeout-ms:10000}") int readTimeout) {
+                              @Value("${model-service.read-timeout-ms:10000}") int readTimeout,
+                              RecognitionRecordRepository records,
+                              ModelRepository models) {
         var httpClient = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofMillis(connectTimeout)).build();
         var factory = new JdkClientHttpRequestFactory(httpClient);
         factory.setReadTimeout(Duration.ofMillis(readTimeout));
         client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+        this.records = records;
+        this.models = models;
     }
 
-    public Prediction predict(MultipartFile file) {
+    public Prediction predict(MultipartFile file, long userId) {
+        long started = System.currentTimeMillis();
+        try {
+            Prediction result = doPredict(file);
+            recordSuccess(userId, result, started);
+            return result;
+        } catch (ResponseStatusException e) {
+            recordFailure(userId, started, String.valueOf(e.getStatusCode().value()));
+            throw e;
+        } catch (RuntimeException e) {
+            recordFailure(userId, started, "500");
+            throw e;
+        }
+    }
+
+    private Prediction doPredict(MultipartFile file) {
         if (file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请上传非空 PNG 图片");
         if (file.getSize() > 2 * 1024 * 1024) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "图片不能超过 2 MB");
         if (!MediaType.IMAGE_PNG_VALUE.equalsIgnoreCase(file.getContentType()))
@@ -57,5 +81,26 @@ public class RecognitionService {
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无法读取上传图片");
         }
+    }
+
+    private void recordSuccess(long userId, Prediction result, long started) {
+        try {
+            long modelId = models.resolveModelId(result.modelId());
+            records.insert(userId, modelId, "WEB", result.prediction(), result.confidence(),
+                    probabilitiesJson(result.probabilities()), System.currentTimeMillis() - started, 1, null);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void recordFailure(long userId, long started, String errorCode) {
+        try {
+            long modelId = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);
+            records.insert(userId, modelId, "WEB", null, null, null, System.currentTimeMillis() - started, 0, errorCode);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private String probabilitiesJson(java.util.List<Double> probabilities) {
+        return "[" + probabilities.stream().map(String::valueOf).collect(Collectors.joining(",")) + "]";
     }
 }

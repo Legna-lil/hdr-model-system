@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS model (
 
 - 模型表为「引用表」，完整训练配置与指标仍从 `runs/` 目录读取；`weights_path` 只存权重文件的相对路径。
 - `(name, version)` 唯一，防止同模型同版本重复登记。
-- 登记接口尚未实现，当前表无数据。
+- 尚无面向用户的模型登记接口；启动时内置推理模型 LeNet/lenet-mnist-001 会幂等写入一行，供识别记录引用。
 - `created_by`允许NULL，表示原创建账号已删除；删除账号不会把模型转给同名新用户。
 
 ### 4.3 识别记录表 recognition_record
@@ -101,8 +101,8 @@ CREATE TABLE IF NOT EXISTS recognition_record (
     user_id         INTEGER NULL,
     model_id        INTEGER NOT NULL,
     client_type     VARCHAR(16) NOT NULL,
-    predicted_digit INTEGER NOT NULL,
-    confidence      NUMERIC NOT NULL,
+    predicted_digit INTEGER NULL,
+    confidence      NUMERIC NULL,
     probabilities   TEXT NULL,
     latency_ms      INTEGER NOT NULL,
     success         INTEGER NOT NULL DEFAULT 1,
@@ -120,7 +120,8 @@ CREATE INDEX IF NOT EXISTS idx_model_time ON recognition_record (model_id, creat
 
 - `model_id` 外键指向模型表，保证识别记录可以回溯「实际使用哪个模型」。
 - `probabilities` 为 JSON 数组文本，固定 10 个元素，按 0–9 顺序，数值和约等于 1。
-- 写入与查询接口尚未实现，当前表无数据。
+- `success = 1` 的记录保存 `predicted_digit`、`confidence`、`probabilities`；`success = 0` 的记录这三列为空，`error_code` 记录对应状态码。
+- 写入与查询接口已实现：`/api/recognition/predict` 落库，`GET /api/recognition/records` 分页查询当前用户历史。
 
 ## 5. 文件承载的数据
 
@@ -164,6 +165,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `POST /api/auth/deactivate` | 当前用户验证密码后自助注销 | sys_user实体删除 | false |
 | `GET /api/statistics/summary` | 识别统计图表（演示数据） | Java 内置演示数据 | true |
 | `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
+| `GET /api/recognition/records` | 当前用户识别历史，分页 | recognition_record | false |
 
 模型服务（FastAPI，仅 Spring Boot 内部调用，127.0.0.1:8000）：
 
@@ -188,6 +190,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - Python 不可用或任务请求超时返回明确503，不回退演示数据。提交超时意味着结果不确定，应先刷新任务列表再决定是否重试。进度按完整 Epoch 计算，前端每2秒轮询。
 - `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
 - `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
+- `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。
 - 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。
 
 ## 8. 尚未实现（规划）
@@ -196,9 +199,8 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 
 - `sys_user` 管理写路径：启停用户 `PATCH /api/users/{id}/status`、切换活跃模型 `POST /api/users/{id}/active-model`（乐观锁，冲突返回 409）。
 - `model` 登记与管理：`POST /api/models`（按 `weights_path` 计算 SHA-256 `checksum`）、`GET /api/models/{id}`、`PATCH /api/models/{id}/status`。
-- `recognition_record` 写入与查询：识别成功/失败时落库、`GET /api/recognition/records` 分页查询。
 - 审计日志文件。
-- 以下取值规则待上述写接口落地后在 Spring Boot 校验层实现：`status` 0/1；`model.status` DRAFT/PUBLISHED/DISABLED/ARCHIVED；`architecture` 注册表（当前 LENET、CNN）；`dataset_id` 注册表（当前 MNIST）；`client_type` WEB/ANDROID/GUEST；`predicted_digit` 0–9；`confidence` 0.0000–1.0000；`probabilities` 10 个元素、0–9 顺序、和约等于 1；`client_type = GUEST` 时 `user_id` 为空；`success = 0` 时 `error_code` 必填、`success = 1` 时为空。
+- 以下取值规则待上述写接口落地后在 Spring Boot 校验层实现：`status` 0/1；`model.status` DRAFT/PUBLISHED/DISABLED/ARCHIVED；`architecture` 注册表（当前 LENET、CNN）；`dataset_id` 注册表（当前 MNIST）。
 
 ## 9. 后续约定
 

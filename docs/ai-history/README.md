@@ -12,6 +12,7 @@
 
 | 日期 | 任务 | 记录 |
 | --- | --- | --- |
+| 2026-11-11 | 识别历史落库与查询 | [recognition-history](2026-11-11-recognition-history.md) |
 | 2026-11-08 | 中期答辩 PPT 改为浅蓝配色（仅视觉风格） | [midterm-deck-restyle](2026-11-08-midterm-deck-restyle.md) |
 | 2026-11-07 | PC 管理端界面重构：索引卡设计系统、统一排版与任务选择式监控 | [ui-redesign](2026-11-07-ui-redesign.md) |
 | 2026-11-04～11-05 | 注册登录、鉴权、个人中心、改密及账号实体删除 | [auth-and-account](2026-11-05-auth-and-account.md) |

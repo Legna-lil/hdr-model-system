@@ -17,6 +17,8 @@ public class GlobalExceptionHandler {
  ResponseEntity<ApiResponse<Void>> unsupported(Exception e) { return ResponseEntity.status(415).body(new ApiResponse<>(415,"请求 Content-Type 不支持，请按接口要求提交",false,null)); }
  @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
  ResponseEntity<ApiResponse<Void>> malformed(Exception e) { return ResponseEntity.badRequest().body(new ApiResponse<>(400,"请求 JSON 格式错误或请求体为空",false,null)); }
+ @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+ ResponseEntity<ApiResponse<Void>> notFound(Exception e) { return ResponseEntity.status(404).body(new ApiResponse<>(404,"接口不存在或路径错误",false,null)); }
  @ExceptionHandler(Exception.class)
  ResponseEntity<ApiResponse<Void>> unexpected(Exception e) { return ResponseEntity.internalServerError().body(new ApiResponse<>(500,"服务器内部错误，请稍后重试",false,null)); }
 }

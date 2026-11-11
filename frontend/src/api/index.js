@@ -23,6 +23,7 @@ export function predictDigit(file, signal) {
 
 export const getTrainingOptions = () => http.get('/training/options')
 export const getCurrentUser = () => http.get('/auth/me')
+export const getRecognitionRecords = (page, size) => http.get('/recognition/records', { params: { page, size } })
 export const changePassword = data => http.post('/auth/password', data)
 export const deactivateAccount = (data, token) => http.post('/auth/deactivate', data, { headers: { Authorization: `Bearer ${token}` } })
 export const deactivateUser = (id, token) => http.delete('/users/' + encodeURIComponent(id), { headers: { Authorization: `Bearer ${token}` } })
