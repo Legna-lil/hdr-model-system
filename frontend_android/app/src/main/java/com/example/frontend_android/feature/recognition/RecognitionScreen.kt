@@ -9,9 +9,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.frontend_android.ui.components.Section
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.BitmapFactory
 
 @Composable
 fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: RecognitionViewModel, login: () -> Unit) {
+    val resolver = LocalContext.current.contentResolver
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) model.selectImage(resolver, uri)
+    }
     if (!loggedIn) {
         Box(Modifier.fillMaxSize().padding(16.dp)) {
             Section("开始手写识别") {
@@ -20,8 +30,23 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
             }
         }
     } else {
-        RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->
-            HandwritingPad(state.strokes, model::begin, model::move, model::end, model::cancelStroke, modifier)
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { picker.launch("image/*") }, enabled = !state.busy) { Text("上传图片") }
+                Text("PNG/JPEG · 单个数字 · ≤10 MB", style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.CenterVertically))
+            }
+            Box(Modifier.weight(1f)) {
+                RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->
+                    val bytes = state.uploadedImage
+                    if (bytes == null) HandwritingPad(state.strokes, model::begin, model::move, model::end, model::cancelStroke, modifier)
+                    else {
+                        val bitmap = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                        DisposableEffect(bitmap) { onDispose { bitmap.recycle() } }
+                        Image(bitmap.asImageBitmap(), "上传图片预览", modifier)
+                    }
+                }
+            }
         }
     }
 }
@@ -60,9 +85,9 @@ private fun DrawingArea(state: RecognitionState, onUndo: () -> Unit, onClear: ()
         Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onUndo, enabled = state.strokes.isNotEmpty() && !state.drawing,
                 modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("撤销", maxLines = 1) }
-            OutlinedButton(onClick = onClear, enabled = state.strokes.isNotEmpty(), modifier = Modifier.weight(1f).fillMaxHeight(),
-                contentPadding = PaddingValues(horizontal = 8.dp)) { Text("清空", maxLines = 1) }
-            Button(onClick = onRecognize, enabled = !state.busy && !state.drawing && state.strokes.isNotEmpty(),
+            OutlinedButton(onClick = onClear, enabled = state.strokes.isNotEmpty() || state.uploadedImage != null || state.busy, modifier = Modifier.weight(1f).fillMaxHeight(),
+                contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (state.uploadedImage != null) "重新书写" else "清空", maxLines = 1) }
+            Button(onClick = onRecognize, enabled = !state.busy && !state.drawing && (state.strokes.isNotEmpty() || state.uploadedImage != null),
                 modifier = Modifier.weight(1.2f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text(if (state.busy) "识别中…" else "开始识别", maxLines = 1)
             }

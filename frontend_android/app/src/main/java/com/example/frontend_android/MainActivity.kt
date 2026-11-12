@@ -27,6 +27,8 @@ import com.example.frontend_android.feature.account.AccountScreen
 import com.example.frontend_android.feature.account.AccountViewModel
 import com.example.frontend_android.feature.recognition.RecognitionScreen
 import com.example.frontend_android.feature.recognition.RecognitionViewModel
+import com.example.frontend_android.feature.history.HistoryViewModel
+import com.example.frontend_android.feature.history.HistoryScreen
 import com.example.frontend_android.ui.theme.Frontend_androidTheme
 
 class MainActivity : ComponentActivity() {
@@ -39,16 +41,19 @@ class MainActivity : ComponentActivity() {
             override fun <T : ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
                 AccountViewModel::class.java -> AccountViewModel(repository) as T
                 RecognitionViewModel::class.java -> RecognitionViewModel(repository) as T
+                HistoryViewModel::class.java -> HistoryViewModel(repository) as T
                 else -> throw IllegalArgumentException("未知页面状态类型")
             }
         })
         val account = provider[AccountViewModel::class.java]
         val recognition = provider[RecognitionViewModel::class.java]
+        val history = provider[HistoryViewModel::class.java]
         setContent {
             Frontend_androidTheme(dynamicColor = false) {
                 val session by account.session.collectAsStateWithLifecycle()
                 val accountState by account.state.collectAsStateWithLifecycle()
                 val recognitionState by recognition.state.collectAsStateWithLifecycle()
+                val historyState by history.state.collectAsStateWithLifecycle()
                 var destination by rememberSaveable { mutableStateOf("recognition") }
                 fun hasLocalNetwork() = Build.VERSION.SDK_INT < 37 || ContextCompat.checkSelfPermission(this,
                     "android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED
@@ -67,6 +72,8 @@ class MainActivity : ComponentActivity() {
                         NavigationBar {
                             NavigationBarItem(selected = destination == "recognition", onClick = { destination = "recognition" },
                                 icon = { Text("✎") }, label = { Text("数字识别") })
+                            NavigationBarItem(selected = destination == "history", onClick = { destination = "history" },
+                                icon = { Text("≡") }, label = { Text("识别历史") })
                             NavigationBarItem(selected = destination == "account", onClick = { destination = "account" },
                                 icon = { Text("◎") }, label = { Text("我的") })
                         }
@@ -74,8 +81,8 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.fillMaxSize().padding(padding)) {
                         Surface(color = MaterialTheme.colorScheme.surface) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = if (destination == "recognition") 8.dp else 16.dp)) {
-                                Text(if (destination == "recognition") "手写数字识别" else "我的", style = if (destination == "recognition") MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
-                                Text("HDR  /  ${if (destination == "recognition") "写下数字，即刻识别" else "账号与服务设置"}", style = MaterialTheme.typography.labelMedium,
+                                Text(when (destination) { "recognition" -> "手写数字识别"; "history" -> "识别历史"; else -> "我的" }, style = if (destination == "recognition") MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
+                                Text("HDR  /  ${when (destination) { "recognition" -> "写下数字，即刻识别"; "history" -> "查看与管理自己的识别记录"; else -> "账号与服务设置" }}", style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -94,6 +101,7 @@ class MainActivity : ComponentActivity() {
                             when (destination) {
                                 "recognition" -> RecognitionScreen(session.user != null, recognitionState, recognition) { destination = "account" }
                                 "account" -> AccountScreen(session, accountState, account)
+                                "history" -> HistoryScreen(session, historyState, history) { destination = "account" }
                             }
                         }
                     }

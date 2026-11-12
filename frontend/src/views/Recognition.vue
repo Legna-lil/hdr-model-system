@@ -5,11 +5,15 @@ import { predictDigit } from '../api'
 import PageHeader from '../components/PageHeader.vue'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
+import { validateUpload, imagePlacement } from '../utils/image-upload.js'
 
 const canvas = ref(null)
 const loading = ref(false)
 const result = ref(null)
 const error = ref('')
+const imageInput = ref(null)
+const importing = ref(false)
+const uploaded = ref(false)
 let context, drawing = false, revision = 0, pending
 
 function invalidate() {
@@ -22,6 +26,8 @@ function invalidate() {
 }
 function clear() {
   invalidate()
+  importing.value = false
+  uploaded.value = false
   context.fillStyle = '#fff'
   context.fillRect(0, 0, 320, 320)
   drawing = false
@@ -31,6 +37,7 @@ function point(e) {
   return [(e.clientX - rect.left) * 320 / rect.width, (e.clientY - rect.top) * 320 / rect.height]
 }
 function start(e) {
+  if (uploaded.value || importing.value) return
   if (!e.isPrimary || e.button !== 0) return
   invalidate()
   drawing = true
@@ -47,6 +54,7 @@ function move(e) {
   context.stroke()
 }
 async function recognize() {
+  if (importing.value) return
   const pixels = context.getImageData(0, 0, 320, 320).data
   let hasInk = false
   for (let i = 0; i < pixels.length; i += 4) {
@@ -70,6 +78,30 @@ async function recognize() {
     if (current === revision) { loading.value = false; pending = null }
   }
 }
+async function selectImage(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  invalidate()
+  const current = revision
+  importing.value = true
+  let bitmap
+  try {
+    validateUpload(file)
+    bitmap = await createImageBitmap(file)
+    const rect = imagePlacement(bitmap.width, bitmap.height)
+    if (current !== revision) return
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, 320, 320)
+    context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height)
+    uploaded.value = true
+  } catch (e) {
+    if (current === revision) error.value = e.message || '无法读取图片，请选择有效的 PNG/JPEG'
+  } finally {
+    bitmap?.close()
+    if (current === revision) importing.value = false
+  }
+}
 onMounted(() => {
   context = canvas.value.getContext('2d')
   context.strokeStyle = '#12203a'
@@ -82,7 +114,7 @@ onBeforeUnmount(invalidate)
 </script>
 
 <template>
-  <PageHeader title="数字识别" desc="用鼠标或触控笔写一个 0–9 的数字，请求经 Spring Boot 转发给本地 LeNet 模型。">
+  <PageHeader title="数字识别" desc="手写或上传一张单数字图片（PNG/JPEG，≤10 MB，宽高≤4096），建议白底深色笔迹。">
     <template #actions><SourceMark kind="real" text="真实模型推理" /></template>
   </PageHeader>
 
@@ -107,8 +139,10 @@ onBeforeUnmount(invalidate)
           />
         </div>
         <div class="canvas-actions">
-          <el-button @click="clear">清空画布</el-button>
-          <el-button type="primary" :loading="loading" @click="recognize">
+          <input ref="imageInput" type="file" accept="image/png,image/jpeg" hidden @change="selectImage" />
+          <el-button :loading="importing" @click="imageInput.click()">上传图片</el-button>
+          <el-button @click="clear">{{ uploaded ? '返回手写' : '清空画布' }}</el-button>
+          <el-button type="primary" :loading="loading" :disabled="importing" @click="recognize">
             {{ loading ? '正在识别' : '识别数字' }}
           </el-button>
         </div>

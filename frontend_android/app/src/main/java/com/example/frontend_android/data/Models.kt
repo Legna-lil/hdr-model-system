@@ -3,6 +3,9 @@ package com.example.frontend_android.data
 data class User(val id: Long, val username: String, val nickname: String?, val role: String)
 data class Prediction(val digit: Int, val confidence: Float, val probabilities: List<Float>, val modelId: String, val historySaved: Boolean? = null)
 data class ActiveModel(val id: String, val name: String)
+data class HistoryRecord(val id: Long, val createdAt: String, val digit: Int?, val confidence: Double?,
+                         val modelId: String, val success: Boolean, val errorCode: String, val latencyMs: Long)
+data class HistoryPage(val items: List<HistoryRecord> = emptyList(), val page: Int = 1, val total: Long = 0)
 data class Session(val server: String = "http://10.0.2.2:8080", val token: String? = null,
                    val user: User? = null, val revision: Long = 0)
 class ApiException(val status: Int, message: String) : Exception(message)

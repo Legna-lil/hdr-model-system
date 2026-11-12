@@ -193,6 +193,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - 识别来源请求头 `X-Client-Type` 接受 `WEB` / `ANDROID`，缺省 `WEB`，其他值 400；该字段仅用于来源展示，不作为权限依据。Android 上传 PNG 时发送 `ANDROID`。
 - 识别成功响应新增 `data.historySaved`：`true` 表示历史已落库，`false` 表示识别成功但历史未保存；PC 与 Android 保留结果并显示保存失败提示。写入异常记录 WARN 日志；推理失败时保留原错误响应，历史写入失败另记日志，不改写成识别成功。未增加自动重试或持久化队列，不保证数据库故障期间的历史能够补写。
 - `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。
+- `DELETE /api/recognition/records`：需登录，仅按服务端当前身份删除该账号全部识别历史（含成功、失败和各客户端来源）；不接受客户端指定目标用户，管理员同样只能清除自己。成功 200 / demo=false，data 为删除条数；空历史重复清除仍成功，未登录 401。不删除账号、模型或其他用户记录。PC 与 Android 都需确认弹窗后提交。删除语句之后新产生的识别记录不受影响。
 - 分页偏移使用 64 位运算，超出记录范围返回空列表；`createdAt` 沿用 SQLite 的 UTC 字符串（`YYYY-MM-DD HH:mm:ss`），PC 明确转为北京时间显示。既有记录不迁移，不把旧 UTC 时间改存为本地时间。
 - 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。
 

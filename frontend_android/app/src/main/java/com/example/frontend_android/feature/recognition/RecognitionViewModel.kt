@@ -1,6 +1,8 @@
 package com.example.frontend_android.feature.recognition
 
 import androidx.lifecycle.ViewModel
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import com.example.frontend_android.data.ActiveModel
 import com.example.frontend_android.data.HdrRepository
@@ -16,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class RecognitionState(val strokes: List<List<InkPoint>> = emptyList(), val drawing: Boolean = false,
+                            val uploadedImage: ByteArray? = null,
                             val busy: Boolean = false, val result: Prediction? = null, val error: String? = null,
                             val model: ActiveModel? = null, val modelMessage: String = "登录后查询当前模型")
 
@@ -43,7 +46,7 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
     private fun edit(action: Drawing.() -> Unit, drawing: Boolean) {
         request?.cancel()
         ink.action()
-        mutable.update { it.copy(strokes = ink.strokes, drawing = drawing, result = null, error = null, busy = false) }
+        mutable.update { it.copy(strokes = ink.strokes, drawing = drawing, uploadedImage = null, result = null, error = null, busy = false) }
     }
     fun begin(x: Float, y: Float) = edit({ begin(x, y) }, true)
     fun move(x: Float, y: Float) = edit({ move(x, y) }, true)
@@ -51,6 +54,20 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
     fun cancelStroke() = edit({ cancelStroke() }, false)
     fun undo() = edit({ undo() }, false)
     fun clear() = edit({ clear() }, false)
+    fun selectImage(resolver: ContentResolver, uri: Uri) {
+        clear()
+        val revision = ink.revision
+        mutable.update { it.copy(busy = true) }
+        request = viewModelScope.launch {
+            try {
+                val png = withContext(Dispatchers.IO) { ImageInput.png(resolver, uri) }
+                if (ink.revision == revision) mutable.update { it.copy(uploadedImage = png) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (ink.revision == revision) mutable.update { it.copy(error = e.message ?: "读取图片失败") }
+            } finally { if (ink.revision == revision) mutable.update { it.copy(busy = false) } }
+        }
+    }
     fun refreshModel() {
         modelRequest?.cancel()
         mutable.update { it.copy(modelMessage = "正在查询当前模型…") }
@@ -64,13 +81,14 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
     }
     fun recognize() {
         if (mutable.value.busy || mutable.value.drawing) return
-        if (ink.isEmpty) { mutable.update { it.copy(error = "请先手写一个0–9数字") }; return }
+        val uploaded = mutable.value.uploadedImage
+        if (ink.isEmpty && uploaded == null) { mutable.update { it.copy(error = "请先手写或上传一个0–9数字") }; return }
         val revision = ink.revision
         val strokes = ink.strokes
         mutable.update { it.copy(busy = true, result = null, error = null) }
         request = viewModelScope.launch {
             try {
-                val png = withContext(Dispatchers.Default) { InkRenderer.png(strokes) }
+                val png = uploaded ?: withContext(Dispatchers.Default) { InkRenderer.png(strokes) }
                 val result = repository.predict(png)
                 if (ink.revision == revision) mutable.update { it.copy(result = result) }
             } catch (e: CancellationException) { throw e }

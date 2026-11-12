@@ -1,6 +1,8 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { api, getRecognitionRecords } from '../api'
+import { api, getRecognitionRecords, clearRecognitionRecords } from '../api'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -15,6 +17,23 @@ const total = data => (data?.recognitionTrend || []).reduce((sum, value) => sum 
 const history = ref({ items: [], page: 1, size: 10, total: 0 })
 const historyLoading = ref(false)
 const historyError = ref('')
+const clearing = ref(false)
+async function clearHistory() {
+  const token = auth.getToken()
+  try {
+    await ElMessageBox.confirm('确定清除当前账号的全部识别历史吗？此操作无法恢复，其他用户的历史不受影响。', '清除识别历史', {
+      confirmButtonText: '确认清除', cancelButtonText: '取消', type: 'warning',
+    })
+  } catch { return }
+  if (token !== auth.getToken()) return
+  clearing.value = true
+  try {
+    await clearRecognitionRecords(token)
+    await loadHistory(1)
+    ElMessage.success('已清除自己的识别历史')
+  } catch (e) { ElMessage.error(e.message) }
+  finally { clearing.value = false }
+}
 const loadHistory = createHistoryLoader(getRecognitionRecords, history, historyLoading, historyError)
 function changePage(page) {
   loadHistory(page)
@@ -77,6 +96,7 @@ onMounted(loadHistory)
     <section class="panel">
       <div class="panel-head">
         <h2 class="panel-title">识别历史</h2>
+        <el-button type="danger" plain :loading="clearing" :disabled="historyLoading || clearing || history.total === 0" @click="clearHistory">清除全部历史</el-button>
         <span class="panel-meta mono">仅当前账号 · 倒序</span>
       </div>
       <div v-if="historyError" class="notice" role="alert" style="margin-bottom: 14px">

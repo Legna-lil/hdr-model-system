@@ -36,4 +36,9 @@ public class RecognitionController {
         if (size < 1 || size > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 必须为 1–100");
         return new ApiResponse<>(200, "识别历史", false, records.findPage(user.id(), page, size));
     }
+
+    @DeleteMapping("/records")
+    public ApiResponse<?> clearRecords(@RequestAttribute("authUser") AuthUserInfo user) {
+        return new ApiResponse<>(200, "已清除自己的识别历史", false, records.deleteForUser(user.id()));
+    }
 }

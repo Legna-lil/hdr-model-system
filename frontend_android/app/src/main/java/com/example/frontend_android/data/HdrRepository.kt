@@ -4,6 +4,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class HdrRepository(val sessions: SessionStore, private val api: ApiClient = ApiClient()) {
+    suspend fun history(page: Int): HistoryPage {
+        val value = call(sessions.state.value, "/api/recognition/records?page=$page&size=20") as JSONObject
+        val items = value.getJSONArray("items")
+        return HistoryPage((0 until items.length()).map { index ->
+            val row = items.getJSONObject(index)
+            HistoryRecord(row.getLong("id"), row.optString("createdAt"),
+                if (row.isNull("predictedDigit")) null else row.getInt("predictedDigit"),
+                if (row.isNull("confidence")) null else row.getDouble("confidence"),
+                row.getString("modelId"), row.getInt("success") == 1, row.optString("errorCode"), row.getLong("latencyMs"))
+        }, value.getInt("page"), value.getLong("total"))
+    }
+    suspend fun clearHistory() { call(sessions.state.value, "/api/recognition/records", "DELETE") }
     private suspend fun call(snapshot: Session, path: String, method: String = "GET", json: JSONObject? = null,
                              png: ByteArray? = null, authenticated: Boolean = true): Any? {
         try {

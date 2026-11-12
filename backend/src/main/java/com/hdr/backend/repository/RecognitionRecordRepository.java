@@ -46,6 +46,10 @@ public class RecognitionRecordRepository {
         return new RecognitionRecordPage(items, page, size, total == null ? 0L : total);
     }
 
+    public int deleteForUser(long userId) {
+        return jdbc.update("DELETE FROM recognition_record WHERE user_id = ?", userId);
+    }
+
     private Integer nullableInt(ResultSet rs, String column) throws SQLException {
         Number value = (Number) rs.getObject(column);
         return value == null ? null : value.intValue();

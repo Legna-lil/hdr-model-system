@@ -31,6 +31,29 @@ class RecognitionRecordApiTests extends AuthenticatedApiTest {
     }
 
     @Test
+    void clearingHistoryIsAuthenticatedScopedAndRepeatable() throws Exception {
+        long uid = auth.authenticate("Bearer " + token).id();
+        var other = auth.register(new RegisterRequest("other_" + System.nanoTime(), "fixture-password", null));
+        long modelId = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);
+        records.insert(uid, modelId, "WEB", 7, 0.9, "[]", 12, 1, null);
+        records.insert(uid, modelId, "ANDROID", null, null, null, 12, 0, "503");
+        records.insert(other.id(), modelId, "WEB", 5, 0.8, "[]", 8, 1, null);
+        var uri = URI.create("http://localhost:" + port + "/api/recognition/records?userId=" + other.id());
+        var client = HttpClient.newHttpClient();
+        assertThat(client.send(HttpRequest.newBuilder(uri).DELETE().build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
+        var request = HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + token).DELETE().build();
+        assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        assertThat(records.findPage(uid, 1, 10).total()).isZero();
+        assertThat(records.findPage(other.id(), 1, 10).total()).isEqualTo(1);
+        assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM model WHERE id=?", Integer.class, modelId)).isEqualTo(1);
+        String otherToken = auth.login(new com.hdr.backend.dto.AuthData.LoginRequest(other.username(), "fixture-password")).token();
+        assertThat(client.send(HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + otherToken).DELETE().build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        assertThat(records.findPage(other.id(), 1, 10).total()).isZero();
+    }
+
+    @Test
     void builtInModelIsRegisteredExactlyOnce() {
         models.ensureBuiltInModel();
         models.ensureBuiltInModel();
