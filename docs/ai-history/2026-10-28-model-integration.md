@@ -430,3 +430,31 @@ npm run build
 
 - 面向一张图中的单个 0–9 数字，推荐白底、深色笔迹、数字清晰且居中。复杂照片背景、倾斜或多个数字仍可能误识别，本次没有增加裁剪、透视校正、多数字检测或重新训练模型。
 - 后端仍只接受 PNG；JPEG 在客户端转换后提交。图片原文件不会作为历史附件持久化。
+
+## 13. 2026-11-13：每用户单一识别模型切换
+
+### 目标和实现
+
+- 按本次要求实现每账号仅一个当前模型；不是所有用户共享切换。复用 `sys_user.active_model_id` 外键及版本计数持久化选择，无需修改表结构。未选择的账号默认使用 lenet-mnist-001，服务重启后读取原选择。
+- 新增 `POST /api/models/{id}/activate`：仅对当前鉴权账号生效，沿用共享历史/本人在线模型/管理员可见范围。候选必须来自 Python 已登记实验（在线任务须 SUCCEEDED），先调用权重就绪检查，再事务登记模型和更新用户选择；失败不修改原选择。
+- Python 新增 `/models/{model_id}/ready`，只从登记目录解析 config.yaml 与 best_model.pth，限制文件路径不越界，安全加载 state_dict 并验证十分类输出形状与有限值。不接受客户端提供的任意权重路径。
+- Java 每次识别开始读取一次当前选择，multipart 转发 modelId；Python 按该模型推理，不全局替换其他用户模型。Java 校验返回标识与本次选择相同，不匹配报 502，成功/失败历史使用本次模型外键。已提交请求继续使用原模型，新请求使用新选择。
+- Python 默认模型继续常驻；其他模型按请求加载并在请求结束后释放引用，避免无限缓存权重。代价是使用在线训练模型时每次请求有额外加载开销；后续可增加有界缓存。
+- PC 模型管理页增加确认切换按钮并按当前账号显示唯一 active；Android 识别页增加模型选择入口，继续通过服务端选择进行推理。安卓切换时清空当前输入与结果，并刷新当前模型。
+- 主要文件：ModelRepository、ExperimentService、RecognitionService、新增 ModelSelectionController；Python api/main.py；PC Models.vue/API；Android Repository、RecognitionViewModel、RecognitionScreen。无新增依赖，不覆盖权重或训练数据。
+
+### 测试与限制
+
+- Java 回归覆盖账号间选择隔离、他人私有模型拒绝、Python 不可用时原选择保留，以及本次选择确实被转发并用于识别历史。首轮发现测试夹具缺少 active 字段及高负载下短超时，补齐夹具后重跑。
+- Java 最终全套 44 项通过（0 失败/错误/跳过），日志 backend/target/model-selection-final.log；Python 最终日志 model-service/.runtime/model-selection-final.log；Android 日志 frontend_android/.gradle/model-selection-final.log。仅使用测试数据库，未修改开发账号选择。测试进程与本次临时 Gradle daemon 已结束，清理本次生成的 socket 文件，未留下常驻服务。
+- Python 全套 38 项，37 通过、1 跳过；包含现有默认/成功在线模型的真实权重推理、未知模型拒绝、故障注入后默认模型仍可用。沙箱内启动未完成已停止，正常权限运行通过；最终用 UTF-8 输出避免 Windows 测试日志编码问题。测试中的小样本训练指标不代表项目准确率。
+- PC Node 13 项通过、Vite 构建成功（仍有产物大小提示）；Android 6 项现有单元测试通过、Debug APK 构建成功，Lint 0 errors / 17 warnings。
+- 没有执行浏览器和安卓设备的人工切换验收，也没有声称完成这两项；Java HTTP 测试使用模拟 Python 响应，Python TestClient 使用真实权重，两者分别验证。
+- `/health` 的 modelId 仍表示 Python 默认模型，用户当前模型以带身份的 `/api/models` 中唯一 active 为准。当前仅支持已注册、兼容单数字十分类的模型最佳权重，不提供任意上传模型或切换 checkpoint 的入口。
+
+### 同日追加：PC 切换入口调整至数字识别页面
+
+- 按用户要求移除 Models.vue 的切换按钮与操作逻辑，模型管理仅提供列表、详情及前往识别的链接。
+- Recognition.vue 新增当前模型、模型下拉选择、刷新和确认切换按钮，处理加载失败与禁用状态；切换中暂停识别/上传/绘制，成功后保留画布或上传图片、清除旧结果，失败保留原模型。确认前后核对当前登录身份，避免账号变化后沿用原确认。
+- 此项仅调整 PC 页面及本历史记录，未再次修改后端、Android 或 API 契约。
+- 前端现有 13 项 Node 测试通过，Vite 构建成功；未执行浏览器人工界面验证。

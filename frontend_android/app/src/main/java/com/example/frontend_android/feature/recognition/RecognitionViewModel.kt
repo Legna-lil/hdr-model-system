@@ -20,7 +20,8 @@ import kotlinx.coroutines.withContext
 data class RecognitionState(val strokes: List<List<InkPoint>> = emptyList(), val drawing: Boolean = false,
                             val uploadedImage: ByteArray? = null,
                             val busy: Boolean = false, val result: Prediction? = null, val error: String? = null,
-                            val model: ActiveModel? = null, val modelMessage: String = "登录后查询当前模型")
+                            val model: ActiveModel? = null, val modelMessage: String = "登录后查询当前模型",
+                            val choices: List<ActiveModel> = emptyList())
 
 class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() {
     private val ink = Drawing()
@@ -73,10 +74,24 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
         mutable.update { it.copy(modelMessage = "正在查询当前模型…") }
         modelRequest = viewModelScope.launch {
             try {
+                val choices = repository.availableModels()
                 val model = repository.activeModel()
-                mutable.update { it.copy(model = model, modelMessage = model?.name ?: "没有活跃模型") }
+                mutable.update { it.copy(model = model, choices = choices, modelMessage = model?.name ?: "没有活跃模型") }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutable.update { it.copy(model = null, modelMessage = e.message ?: "模型信息暂不可用") } }
+        }
+    }
+    fun selectModel(id: String) {
+        clear()
+        modelRequest?.cancel()
+        mutable.update { it.copy(busy = true) }
+        request = viewModelScope.launch {
+            try {
+                repository.selectModel(id)
+                refreshModel()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(error = e.message ?: "切换失败，保留原模型") } }
+            finally { mutable.update { it.copy(busy = false) } }
         }
     }
     fun recognize() {

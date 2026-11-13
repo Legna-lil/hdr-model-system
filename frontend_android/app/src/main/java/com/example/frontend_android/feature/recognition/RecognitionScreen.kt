@@ -19,6 +19,20 @@ import android.graphics.BitmapFactory
 @Composable
 fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: RecognitionViewModel, login: () -> Unit) {
     val resolver = LocalContext.current.contentResolver
+    var choosingModel by remember { mutableStateOf(false) }
+    if (loggedIn && choosingModel) AlertDialog(onDismissRequest = { choosingModel = false },
+        title = { Text("切换当前账号模型") },
+        text = {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(state.choices.size) { index ->
+                    val choice = state.choices[index]
+                    TextButton(onClick = { choosingModel = false; model.selectModel(choice.id) }, enabled = !state.busy) {
+                        Text(choice.id + if (choice.id == state.model?.id) "（当前）" else "")
+                    }
+                }
+                if (state.choices.isEmpty()) item { Text("暂无可选模型，请刷新模型信息") }
+            }
+        }, confirmButton = { TextButton(onClick = { choosingModel = false }) { Text("取消") } })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) model.selectImage(resolver, uri)
     }
@@ -33,8 +47,7 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = { picker.launch("image/*") }, enabled = !state.busy) { Text("上传图片") }
-                Text("PNG/JPEG · 单个数字 · ≤10 MB", style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.align(Alignment.CenterVertically))
+                TextButton(onClick = { choosingModel = true }, enabled = !state.busy) { Text("切换模型") }
             }
             Box(Modifier.weight(1f)) {
                 RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->

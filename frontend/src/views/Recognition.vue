@@ -1,7 +1,9 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { predictDigit } from '../api'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { api, activateModel, predictDigit } from '../api'
+import { auth } from '../stores/auth.js'
+import { useRemote } from '../composables/useRemote'
 import PageHeader from '../components/PageHeader.vue'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -14,6 +16,30 @@ const error = ref('')
 const imageInput = ref(null)
 const importing = ref(false)
 const uploaded = ref(false)
+const { data: models, loading: modelsLoading, error: modelsError, reload: reloadModels } = useRemote(api.models)
+const currentModel = computed(() => models.value?.find(model => model.active))
+const selectedModel = ref('')
+const switching = ref(false)
+async function switchModel() {
+  const id = selectedModel.value
+  const token = auth.getToken()
+  if (!id || id === currentModel.value?.id || switching.value) return
+  try {
+    await ElMessageBox.confirm(`将当前账号的识别模型切换为 ${id}？其他用户不受影响。`, '切换模型', {
+      confirmButtonText: '确认切换', cancelButtonText: '取消',
+    })
+  } catch { return }
+  if (token !== auth.getToken()) return
+  switching.value = true
+  try {
+    await activateModel(id)
+    invalidate()
+    await reloadModels()
+    selectedModel.value = ''
+    ElMessage.success('当前账号的识别模型已切换')
+  } catch (e) { ElMessage.error(e.message) }
+  finally { switching.value = false }
+}
 let context, drawing = false, revision = 0, pending
 
 function invalidate() {
@@ -37,7 +63,7 @@ function point(e) {
   return [(e.clientX - rect.left) * 320 / rect.width, (e.clientY - rect.top) * 320 / rect.height]
 }
 function start(e) {
-  if (uploaded.value || importing.value) return
+  if (uploaded.value || importing.value || switching.value) return
   if (!e.isPrimary || e.button !== 0) return
   invalidate()
   drawing = true
@@ -54,7 +80,7 @@ function move(e) {
   context.stroke()
 }
 async function recognize() {
-  if (importing.value) return
+  if (importing.value || switching.value) return
   const pixels = context.getImageData(0, 0, 320, 320).data
   let hasInk = false
   for (let i = 0; i < pixels.length; i += 4) {
@@ -119,6 +145,23 @@ onBeforeUnmount(invalidate)
   </PageHeader>
 
   <div class="page-body">
+    <section class="panel" style="margin-bottom: 16px">
+      <div class="panel-head">
+        <h2 class="panel-title">识别模型</h2>
+        <el-button link :disabled="switching || modelsLoading" @click="reloadModels">刷新模型</el-button>
+      </div>
+      <div class="panel-body">
+        <p>当前模型：<span class="mono">{{ currentModel?.id || (modelsLoading ? '正在加载…' : '暂未获取') }}</span></p>
+        <p v-if="modelsError" role="alert" style="color: var(--danger)">{{ modelsError }}</p>
+        <div class="row" style="margin-top: 12px; flex-wrap: wrap; gap: 12px">
+          <el-select v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" style="width: min(100%, 420px)" :loading="modelsLoading" :disabled="switching || loading || importing">
+            <el-option v-for="model in models || []" :key="model.id" :value="model.id" :label="model.id + (model.active ? '（当前）' : '')" />
+          </el-select>
+          <el-button type="primary" :loading="switching" :disabled="modelsLoading || !!modelsError || loading || importing || !selectedModel || selectedModel === currentModel?.id" @click="switchModel">切换模型</el-button>
+        </div>
+        <p class="muted" style="margin-top: 10px">仅切换当前账号的模型；切换成功后保留输入，清除旧识别结果。</p>
+      </div>
+    </section>
     <div class="split is-narrow">
       <section class="panel">
         <div class="panel-head">
@@ -140,9 +183,9 @@ onBeforeUnmount(invalidate)
         </div>
         <div class="canvas-actions">
           <input ref="imageInput" type="file" accept="image/png,image/jpeg" hidden @change="selectImage" />
-          <el-button :loading="importing" @click="imageInput.click()">上传图片</el-button>
+          <el-button :loading="importing" :disabled="switching" @click="imageInput.click()">上传图片</el-button>
           <el-button @click="clear">{{ uploaded ? '返回手写' : '清空画布' }}</el-button>
-          <el-button type="primary" :loading="loading" :disabled="importing" @click="recognize">
+          <el-button type="primary" :loading="loading" :disabled="importing || switching" @click="recognize">
             {{ loading ? '正在识别' : '识别数字' }}
           </el-button>
         </div>

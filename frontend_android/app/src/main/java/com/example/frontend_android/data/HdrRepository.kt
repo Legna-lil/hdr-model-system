@@ -4,6 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class HdrRepository(val sessions: SessionStore, private val api: ApiClient = ApiClient()) {
+    suspend fun availableModels(): List<ActiveModel> {
+        val values = call(sessions.state.value, Endpoints.MODELS) as JSONArray
+        return (0 until values.length()).map { values.getJSONObject(it).let { row -> ActiveModel(row.getString("id"), row.getString("name")) } }
+    }
+    suspend fun selectModel(id: String) {
+        call(sessions.state.value, Endpoints.MODELS + "/" + java.net.URLEncoder.encode(id, "UTF-8") + "/activate", "POST")
+    }
     suspend fun history(page: Int): HistoryPage {
         val value = call(sessions.state.value, "/api/recognition/records?page=$page&size=20") as JSONObject
         val items = value.getJSONArray("items")

@@ -26,6 +26,7 @@ class RecognitionApiTests extends AuthenticatedApiTest {
     static AtomicInteger calls = new AtomicInteger();
     static java.util.concurrent.atomic.AtomicReference<String> upgradeHeader = new java.util.concurrent.atomic.AtomicReference<>();
     static AtomicInteger upstreamStatus = new AtomicInteger(200);
+    static java.util.concurrent.atomic.AtomicReference<String> forwarded = new java.util.concurrent.atomic.AtomicReference<>();
     static java.util.concurrent.atomic.AtomicReference<String> model = new java.util.concurrent.atomic.AtomicReference<>("lenet-mnist-001");
     @Value("${local.server.port}") int port;
     @DynamicPropertySource
@@ -35,6 +36,7 @@ class RecognitionApiTests extends AuthenticatedApiTest {
             calls.incrementAndGet();
             upgradeHeader.set(exchange.getRequestHeaders().getFirst("Upgrade"));
             String requestBody = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            forwarded.set(requestBody);
             if (!requestBody.contains("image-fixture") || !requestBody.contains("name=\"file\"")) { exchange.sendResponseHeaders(400, -1); exchange.close(); return; }
             String result = "{\"prediction\":7,\"confidence\":0.9,\"probabilities\":[0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.9,0.02,0.01],\"modelId\":\"" + model.get() + "\"}";
             byte[] content = result.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -91,12 +93,24 @@ class RecognitionApiTests extends AuthenticatedApiTest {
             assertThat(output.getOut()).contains("success=false");
         } finally { jdbc.execute("DROP TRIGGER reject_history_test"); }
     }
-    @Order(6) @Test void unknownModelIsReportedAsUnsavedHistory() throws Exception {
+    @Order(6) @Test void unexpectedModelCannotSilentlyReplaceSelectedModel() throws Exception {
         model.set("unregistered-fixture-model");
         try {
             var response = predict("image/png", "image-fixture");
+            assertThat(response.statusCode()).isEqualTo(502);
+        } finally { model.set("lenet-mnist-001"); }
+    }
+    @Order(7) @Test void selectedModelIsPinnedForwardedAndRecorded() throws Exception {
+        long uid = auth.authenticate("Bearer " + token).id();
+        jdbc.update("INSERT OR IGNORE INTO model(name,version,architecture,dataset_id) VALUES('selection-fixture','selection-fixture','lenet','mnist')");
+        jdbc.update("UPDATE sys_user SET active_model_id=(SELECT id FROM model WHERE version='selection-fixture') WHERE id=?",uid);
+        model.set("selection-fixture");
+        try {
+            var response = predict("image/png", "image-fixture");
             assertThat(response.statusCode()).isEqualTo(200);
-            assertThat((Boolean) JsonPath.read(response.body(), "$.data.historySaved")).isFalse();
+            assertThat(forwarded.get()).contains("name=\"modelId\"", "selection-fixture");
+            assertThat((Boolean) JsonPath.read(response.body(), "$.data.historySaved")).isTrue();
+            assertThat(jdbc.queryForObject("SELECT m.version FROM recognition_record r JOIN model m ON r.model_id=m.id WHERE r.user_id=?",String.class,uid)).isEqualTo("selection-fixture");
         } finally { model.set("lenet-mnist-001"); }
     }
     @Order(2) @Test void rejectsInvalidAndEmptyFilesBeforeCallingPython() throws Exception {

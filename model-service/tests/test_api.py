@@ -40,6 +40,22 @@ class ApiTests(unittest.TestCase):
         self.assertAlmostEqual(sum(result["probabilities"]), 1, places=5)
         self.assertEqual(result["confidence"], max(result["probabilities"]))
 
+    def test_explicit_model_selection_and_unknown_model(self):
+        from api.main import experiments
+        candidates = [info['modelId'] for info in experiments.catalog().values() if info.get('kind') == 'online']
+        for model_id in ['lenet-mnist-001'] + candidates:
+            ready = self.client.get('/models/' + model_id + '/ready')
+            self.assertEqual(ready.status_code, 200, ready.text)
+            response = self.client.post('/predict', data={'modelId': model_id}, files={'file': ('digit.png', png(), 'image/png')})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['modelId'], model_id)
+        self.assertEqual(self.client.get('/models/missing/ready').status_code, 404)
+        self.assertEqual(self.client.post('/predict', data={'modelId': 'missing'}, files={'file': ('digit.png', png(), 'image/png')}).status_code, 404)
+        if candidates:
+            with patch('api.main.Predictor', side_effect=RuntimeError('broken fixture')):
+                self.assertEqual(self.client.get('/models/' + candidates[0] + '/ready').status_code, 503)
+            self.assertEqual(self.client.post('/predict', files={'file': ('digit.png', png(), 'image/png')}).json()['modelId'], 'lenet-mnist-001')
+
     def test_blank_invalid_missing_and_oversized_images_fail(self):
         for data, mime, status in [(png(True), "image/png", 400), (b"not-an-image", "image/png", 400),
                                     (png(), "text/plain", 400), (b"x" * (2 * 1024 * 1024 + 1), "image/png", 413)]:

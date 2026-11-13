@@ -6,7 +6,7 @@ import threading
 import os
 import tempfile
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, ConfigDict
 import torch
@@ -62,7 +62,7 @@ def health(request: Request):
 
 
 @app.post("/predict", response_model=Prediction)
-def predict(request: Request, file: UploadFile = File(...)):
+def predict(request: Request, file: UploadFile = File(...), modelId: str = Form('lenet-mnist-001')):
     if file.content_type != "image/png":
         raise HTTPException(400, "仅支持 PNG 图片")
     content = file.file.read(MAX_BYTES + 1)
@@ -77,13 +77,40 @@ def predict(request: Request, file: UploadFile = File(...)):
             if image.width > 4096 or image.height > 4096:
                 raise ValueError("图片宽高不能超过 4096 像素")
             image.load()
-            return request.app.state.predictor.predict(image)
+            result = selected_predictor(request, modelId).predict(image)
+            result['modelId'] = modelId
+            return result
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise HTTPException(400, "图片格式错误或文件已损坏") from None
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
 
 experiments = ExperimentRepository(ROOT / "runs", online_root=JOBS_ROOT)
+
+
+def selected_predictor(request, model_id):
+    if model_id == 'lenet-mnist-001':
+        return request.app.state.predictor
+    catalog = experiments.catalog()
+    experiment_id = next((key for key, info in catalog.items() if info['modelId'] == model_id), None)
+    if experiment_id is None:
+        raise HTTPException(404, '模型不存在或训练尚未成功')
+    directory = experiments.directory(experiment_id)
+    try:
+        predictor = Predictor(experiments.file(directory, 'config.yaml'), experiments.file(directory, 'best_model.pth'))
+        with torch.inference_mode():
+            output = predictor.model(torch.zeros(1, 1, 28, 28))
+        if output.shape != (1, 10) or not torch.isfinite(output).all() or predictor.std <= 0:
+            raise ValueError('模型不支持单数字十分类')
+        return predictor
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+        raise HTTPException(503, '模型权重缺失、损坏或不兼容') from error
+
+
+@app.get('/models/{model_id}/ready')
+def model_ready(model_id: str, request: Request):
+    selected_predictor(request, model_id)
+    return {'modelId': model_id, 'ready': True}
 
 
 @app.get("/experiments")

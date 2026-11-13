@@ -39,21 +39,22 @@ public class RecognitionService {
     }
 
     public Prediction predict(MultipartFile file, long userId, String clientType) {
+        String selected = models.current(userId);
         long started = System.currentTimeMillis();
         try {
-            Prediction result = doPredict(file);
+            Prediction result = doPredict(file, selected);
             boolean saved = recordSuccess(userId, clientType, result, started);
             return new Prediction(result.prediction(), result.confidence(), result.probabilities(), result.modelId(), saved);
         } catch (ResponseStatusException e) {
-            recordFailure(userId, clientType, started, String.valueOf(e.getStatusCode().value()));
+            recordFailure(userId, clientType, selected, started, String.valueOf(e.getStatusCode().value()));
             throw e;
         } catch (RuntimeException e) {
-            recordFailure(userId, clientType, started, "500");
+            recordFailure(userId, clientType, selected, started, "500");
             throw e;
         }
     }
 
-    private Prediction doPredict(MultipartFile file) {
+    private Prediction doPredict(MultipartFile file, String selected) {
         if (file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请上传非空 PNG 图片");
         if (file.getSize() > 2 * 1024 * 1024) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "图片不能超过 2 MB");
         if (!MediaType.IMAGE_PNG_VALUE.equalsIgnoreCase(file.getContentType()))
@@ -66,9 +67,10 @@ public class RecognitionService {
             headers.setContentType(MediaType.IMAGE_PNG);
             var parts = new LinkedMultiValueMap<String, Object>();
             parts.add("file", new HttpEntity<>(resource, headers));
+            parts.add("modelId", selected);
             Prediction result = client.post().uri("/predict").contentType(MediaType.MULTIPART_FORM_DATA)
                 .body(parts).retrieve().body(Prediction.class);
-            if (result == null || !result.valid())
+            if (result == null || !result.valid() || !selected.equals(result.modelId()))
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型服务返回的数据格式不正确");
             return result;
         } catch (RestClientResponseException e) {
@@ -99,9 +101,9 @@ public class RecognitionService {
         }
     }
 
-    private void recordFailure(long userId, String clientType, long started, String errorCode) {
+    private void recordFailure(long userId, String clientType, String selected, long started, String errorCode) {
         try {
-            long modelId = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);
+            long modelId = models.resolveModelId(selected);
             records.insert(userId, modelId, clientType, null, null, null, System.currentTimeMillis() - started, 0, errorCode);
         } catch (RuntimeException error) {
             log.warn("Recognition history write failed: userId={}, clientType={}, success=false, errorCode={}",

@@ -18,6 +18,7 @@ class ExperimentApiTests extends AuthenticatedApiTest {
     static HttpServer python;
     static ExecutorService executor = Executors.newCachedThreadPool();
     static AtomicInteger upstream = new AtomicInteger(200);
+    static AtomicReference<String> modelList = new AtomicReference<>();
     static AtomicBoolean delay = new AtomicBoolean(false);
     static AtomicReference<String> path = new AtomicReference<>();
     @Value("${local.server.port}") int port;
@@ -47,7 +48,7 @@ class ExperimentApiTests extends AuthenticatedApiTest {
         python.createContext("/", exchange -> {
             path.set(exchange.getRequestURI().getPath());
             if (delay.get()) try { Thread.sleep(700); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            String result = path.get().equals("/training/options") ? OPTIONS : path.get().equals("/models") ? "[" + MODEL + "]" :
+            String result = path.get().equals("/training/options") ? OPTIONS : path.get().endsWith("/ready") ? "{\"modelId\":\"candidate\",\"ready\":true}" : path.get().equals("/models") ? (modelList.get() == null ? "[" + MODEL + "]" : modelList.get()) :
                 path.get().equals("/experiments") ? "[" + TASK + "]" : TASK;
             byte[] bytes = result.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -86,6 +87,27 @@ class ExperimentApiTests extends AuthenticatedApiTest {
             upstream.set(503);
             assertThat(get("/training/options").statusCode()).isEqualTo(502);
         } finally { upstream.set(200); }
+    }
+    @org.springframework.beans.factory.annotation.Autowired com.hdr.backend.repository.ModelRepository selections;
+    @Order(2) @Test void selectionIsPerUserAndFailureKeepsOldModel() throws Exception {
+        long uid = auth.authenticate("Bearer " + token).id();
+        var other = auth.register(new com.hdr.backend.dto.AuthData.RegisterRequest("select_" + System.nanoTime(), "fixture-password", null));
+        modelList.set("[" + MODEL + ",{\"id\":\"candidate\",\"name\":\"candidate\",\"architecture\":\"lenet\",\"active\":false,\"ownerId\":" + uid + "}]");
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/models/candidate/activate"))
+            .header("Authorization","Bearer " + token).POST(HttpRequest.BodyPublishers.noBody()).build();
+        try {
+            var selected = HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.ofString());
+            assertThat(selected.statusCode()).withFailMessage(selected.body()).isEqualTo(200);
+            assertThat(selections.current(uid)).isEqualTo("candidate");
+            assertThat(selections.current(other.id())).isEqualTo("lenet-mnist-001");
+            assertThat(get("/models").body()).contains("\"active\":true");
+            String otherToken = auth.login(new com.hdr.backend.dto.AuthData.LoginRequest(other.username(),"fixture-password")).token();
+            var denied = HttpRequest.newBuilder(request.uri()).header("Authorization","Bearer " + otherToken).POST(HttpRequest.BodyPublishers.noBody()).build();
+            assertThat(HttpClient.newHttpClient().send(denied,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(404);
+            upstream.set(503);
+            assertThat(HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(502);
+            assertThat(selections.current(uid)).isEqualTo("candidate");
+        } finally { upstream.set(200); modelList.set(null); }
     }
     @Order(3) @Test void upstreamErrorsAndTimeoutDoNotReturnDemoData() throws Exception {
         try {

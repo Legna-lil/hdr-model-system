@@ -32,3 +32,5 @@ export const createTrainingJob = parameters => http.post('/training/jobs', param
 export const getTrainingJobs = () => http.get('/training/jobs')
 export const getTrainingJob = id => http.get('/training/jobs/' + encodeURIComponent(id))
 export const cancelTrainingJob = id => http.post('/training/jobs/' + encodeURIComponent(id) + '/cancel')
+
+export const activateModel = id => http.post('/models/' + encodeURIComponent(id) + '/activate', null, { timeout: 30000 })

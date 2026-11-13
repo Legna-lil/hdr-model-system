@@ -21,7 +21,7 @@ const roles = {
 
 <template>
   <PageHeader title="模型管理" desc="同一架构的最佳、最终与训练 checkpoint 是不同的权重文件。">
-    <template #actions><SourceMark kind="real" text="真实元信息 · 只读" /></template>
+    <template #actions><SourceMark kind="real" text="真实模型 · 当前账号" /></template>
   </PageHeader>
 
   <div class="page-body">
@@ -65,7 +65,7 @@ const roles = {
           </table>
         </div>
         <div class="panel-foot">
-          <span>历史 Test 指标不是本次推理的置信度；模型切换功能尚未接入。</span>
+          <span>每个账号只有一个当前模型；切换不影响已提交的识别请求。</span>
           <RouterLink to="/recognition" style="color: var(--ink-3)">去试识别 →</RouterLink>
         </div>
       </section>
@@ -124,12 +124,12 @@ const roles = {
         <span class="notice-mark" style="background: var(--ink-4)" />
         <div>
           <b>切换推理模型</b>
-          <p class="muted" style="margin-top: 2px">当前版本固定使用已加载的权重，模型动态切换尚未接入，因此这里不提供切换按钮。</p>
+          <p class="muted" style="margin-top: 2px">请前往数字识别页面选择当前账号使用的模型；此处仅查看模型信息。</p>
         </div>
       </div>
 
       <div class="row" style="margin-top: 16px">
-        <RouterLink to="/recognition" class="row" style="gap: 6px">用这个模型识别 <AppIcon name="arrow" :size="14" /></RouterLink>
+        <RouterLink to="/recognition" class="row" style="gap: 6px">前往识别（使用当前模型） <AppIcon name="arrow" :size="14" /></RouterLink>
       </div>
     </template>
   </el-drawer>
