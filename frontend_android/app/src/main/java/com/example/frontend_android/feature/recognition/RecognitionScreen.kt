@@ -49,6 +49,11 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
                 TextButton(onClick = { picker.launch("image/*") }, enabled = !state.busy) { Text("上传图片") }
                 TextButton(onClick = { choosingModel = true }, enabled = !state.busy) { Text("切换模型") }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                FilterChip(selected = !state.sequence, onClick = { model.mode(false) }, enabled = !state.busy, label = { Text("单数字") })
+                Spacer(Modifier.width(8.dp))
+                FilterChip(selected = state.sequence, onClick = { model.mode(true) }, enabled = !state.busy, label = { Text("数字串 · 1–8位留间隔") })
+            }
             Box(Modifier.weight(1f)) {
                 RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->
                     val bytes = state.uploadedImage
@@ -71,7 +76,8 @@ fun RecognitionWorkspace(state: RecognitionState, onUndo: () -> Unit, onClear: (
                          pad: @Composable (Modifier) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
         val landscape = maxWidth >= 520.dp && maxWidth > maxHeight
-        val panelHeight = (maxHeight * .36f).coerceIn(180.dp, 224.dp)
+        val panelHeight = if (state.sequence) (maxHeight * .56f).coerceIn(280.dp, 360.dp).coerceAtMost(maxHeight * .65f)
+            else (maxHeight * .36f).coerceIn(180.dp, 224.dp)
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusLine(state)
             if (landscape) {
@@ -93,7 +99,7 @@ private fun DrawingArea(state: RecognitionState, onUndo: () -> Unit, onClear: ()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val side = minOf(maxWidth, maxHeight, 300.dp)
-            pad(Modifier.size(side))
+            pad(if (state.sequence) Modifier.width(maxWidth).height(minOf(maxHeight, maxWidth / 3)) else Modifier.size(side))
         }
         Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onUndo, enabled = state.strokes.isNotEmpty() && !state.drawing,

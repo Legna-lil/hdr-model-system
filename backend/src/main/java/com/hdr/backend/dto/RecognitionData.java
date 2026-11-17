@@ -8,7 +8,7 @@ public final class RecognitionData {
 
     public record RecognitionRecord(long id, Integer predictedDigit, Double confidence, String probabilities,
                                     String modelId, int success, String errorCode, long latencyMs,
-                                    String clientType, String createdAt) {}
+                                    String clientType, String createdAt, String predictedText) {}
 
     public record RecognitionRecordPage(List<RecognitionRecord> items, int page, int size, long total) {}
 }

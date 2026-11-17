@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, activateModel, predictDigit } from '../api'
 import { auth } from '../stores/auth.js'
@@ -16,6 +16,16 @@ const error = ref('')
 const imageInput = ref(null)
 const importing = ref(false)
 const uploaded = ref(false)
+const sequence = ref(false)
+const sequenceResult = ref(null)
+const inputWidth = computed(() => sequence.value ? 960 : 320)
+async function changeMode() {
+  invalidate()
+  await nextTick()
+  context = canvas.value.getContext('2d')
+  context.strokeStyle = '#12203a'; context.lineWidth = 18; context.lineCap = 'round'; context.lineJoin = 'round'
+  clear()
+}
 const { data: models, loading: modelsLoading, error: modelsError, reload: reloadModels } = useRemote(api.models)
 const currentModel = computed(() => models.value?.find(model => model.active))
 const selectedModel = ref('')
@@ -48,6 +58,7 @@ function invalidate() {
   pending = null
   loading.value = false
   result.value = null
+  sequenceResult.value = null
   error.value = ''
 }
 function clear() {
@@ -55,12 +66,12 @@ function clear() {
   importing.value = false
   uploaded.value = false
   context.fillStyle = '#fff'
-  context.fillRect(0, 0, 320, 320)
+  context.fillRect(0, 0, inputWidth.value, 320)
   drawing = false
 }
 function point(e) {
   const rect = canvas.value.getBoundingClientRect()
-  return [(e.clientX - rect.left) * 320 / rect.width, (e.clientY - rect.top) * 320 / rect.height]
+  return [(e.clientX - rect.left) * inputWidth.value / rect.width, (e.clientY - rect.top) * 320 / rect.height]
 }
 function start(e) {
   if (uploaded.value || importing.value || switching.value) return
@@ -81,7 +92,7 @@ function move(e) {
 }
 async function recognize() {
   if (importing.value || switching.value) return
-  const pixels = context.getImageData(0, 0, 320, 320).data
+  const pixels = context.getImageData(0, 0, inputWidth.value, 320).data
   let hasInk = false
   for (let i = 0; i < pixels.length; i += 4) {
     if (pixels[i] < 220 || pixels[i + 1] < 220 || pixels[i + 2] < 220) { hasInk = true; break }
@@ -96,8 +107,11 @@ async function recognize() {
     const blob = await new Promise(resolve => canvas.value.toBlob(resolve, 'image/png'))
     if (current !== revision) return
     if (!blob) throw new Error('无法生成画布图片，请重新书写')
-    const prediction = await predictDigit(blob, controller.signal)
-    if (current === revision) result.value = prediction
+    const prediction = await predictDigit(blob, controller.signal, sequence.value)
+    if (current === revision) {
+      sequenceResult.value = sequence.value ? prediction : null
+      result.value = sequence.value ? { ...prediction.digits[0], historySaved: prediction.historySaved } : prediction
+    }
   } catch (e) {
     if (current === revision) error.value = e.message
   } finally {
@@ -115,10 +129,12 @@ async function selectImage(event) {
   try {
     validateUpload(file)
     bitmap = await createImageBitmap(file)
-    const rect = imagePlacement(bitmap.width, bitmap.height)
+    imagePlacement(bitmap.width, bitmap.height)
+    const scale = Math.min(inputWidth.value / bitmap.width, 320 / bitmap.height)
+    const rect = { x: (inputWidth.value-bitmap.width*scale)/2, y: (320-bitmap.height*scale)/2, width: bitmap.width*scale, height: bitmap.height*scale }
     if (current !== revision) return
     context.fillStyle = '#fff'
-    context.fillRect(0, 0, 320, 320)
+    context.fillRect(0, 0, inputWidth.value, 320)
     context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height)
     uploaded.value = true
   } catch (e) {
@@ -140,7 +156,7 @@ onBeforeUnmount(invalidate)
 </script>
 
 <template>
-  <PageHeader title="数字识别" desc="手写或上传一张单数字图片（PNG/JPEG，≤10 MB，宽高≤4096），建议白底深色笔迹。">
+  <PageHeader title="数字识别" desc="支持单数字或单行1–8位数字串，数字之间留空隙。上传PNG/JPEG（≤10 MB，宽高≤4096），建议白底深色笔迹。">
     <template #actions><SourceMark kind="real" text="真实模型推理" /></template>
   </PageHeader>
 
@@ -166,12 +182,15 @@ onBeforeUnmount(invalidate)
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">手写输入</h2>
-          <span class="panel-meta mono">画布 320 × 320</span>
+          <el-radio-group v-model="sequence" :disabled="loading || switching || importing" @change="changeMode">
+            <el-radio-button :value="false">单数字</el-radio-button><el-radio-button :value="true">数字串</el-radio-button>
+          </el-radio-group>
+          <span class="panel-meta mono">{{ sequence ? '1–8位，单行留空隙' : '画布 320 × 320' }}</span>
         </div>
         <div class="canvas-stage">
           <canvas
             ref="canvas"
-            width="320"
+            :width="inputWidth"
             height="320"
             aria-label="手写数字输入画布"
             @pointerdown="start"
@@ -213,6 +232,11 @@ onBeforeUnmount(invalidate)
 
         <div v-else-if="result" class="panel-body">
           <el-alert v-if="result.historySaved === false" title="识别完成，但历史保存失败，请联系管理员查看后端日志。" type="warning" :closable="false" show-icon />
+          <div v-if="sequenceResult">
+            <h2>识别结果：{{ sequenceResult.text }}</h2>
+            <p class="muted">点击各位查看概率（非整串置信度）</p>
+            <el-button v-for="(digit,index) in sequenceResult.digits" :key="index" @click="result = { ...digit, historySaved: sequenceResult.historySaved }">第{{ index+1 }}位：{{ digit.prediction }} · {{ (digit.confidence*100).toFixed(1) }}%</el-button>
+          </div>
           <div class="prediction">
             <span class="prediction-digit">{{ result.prediction }}</span>
             <div class="prediction-meta">
@@ -256,6 +280,8 @@ onBeforeUnmount(invalidate)
 
 <style scoped>
 .canvas-stage canvas {
-  width: min(360px, 100%);
+  width: min(480px, 100%);
+  height: auto;
+  aspect-ratio: auto;
 }
 </style>

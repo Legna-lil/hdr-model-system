@@ -47,6 +47,24 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="HDR LeNet inference", lifespan=lifespan)
 
 
+@app.post('/predict-sequence')
+def predict_sequence(request: Request, file: UploadFile = File(...), modelId: str = Form('lenet-mnist-001')):
+    from mnist_lenet.sequence import recognize_sequence
+    content = file.file.read(MAX_BYTES + 1)
+    if len(content) > MAX_BYTES:
+        raise HTTPException(413, '图片不能超过2 MB')
+    if file.content_type != 'image/png':
+        raise HTTPException(400, '仅支持PNG图片')
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            if image.format != 'PNG' or max(image.size) > 4096:
+                raise ValueError('请上传宽高不超过4096的PNG图片')
+            image.load()
+            return recognize_sequence(selected_predictor(request, modelId), image, modelId)
+    except (ValueError, OSError, Image.DecompressionBombError) as error:
+        raise HTTPException(400, str(error)) from None
+
+
 class Prediction(BaseModel):
     prediction: int = Field(ge=0, le=9)
     confidence: float = Field(ge=0, le=1)

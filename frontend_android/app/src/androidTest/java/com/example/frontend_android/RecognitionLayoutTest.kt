@@ -112,4 +112,30 @@ class RecognitionLayoutTest {
         val file = File(context.cacheDir, name)
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    @Test fun sequenceDashboardKeepsLargeGaugesAndAllowsSelectingEveryPosition() {
+        val digits = (0..7).map { digit -> Prediction(digit, 1f, List(10) { if (it==digit) 1f else 0f }, "layout-fixture-model") }
+        val state = RecognitionState(sequence = true, result = digits.first().copy(text = "01234567", digits = digits))
+        compose.setContent {
+            Frontend_androidTheme(dynamicColor = false) {
+                Column(Modifier.fillMaxSize()) {
+                    Text("UI布局测试 · 示例概率", Modifier.height(160.dp))
+                    Box(Modifier.weight(1f)) {
+                        RecognitionWorkspace(state, {}, {}, {}, {}) { modifier ->
+                            HandwritingPad(emptyList(), { _, _ -> }, { _, _ -> }, {}, {}, modifier)
+                        }
+                    }
+                    NavigationBar { Text("数字识别  识别历史  我的") }
+                }
+            }
+        }
+        compose.onNodeWithText("01234567").assertIsDisplayed()
+        val gauge = compose.onNodeWithTag("gauge-0").fetchSemanticsNode().boundsInRoot
+        assertTrue("Sequence primary gauge must retain at least 160dp height", gauge.height >= with(compose.density) { 160.dp.toPx() })
+        compose.onNodeWithText("第1位 ▾").performClick()
+        compose.onNodeWithText("第8位：7 · 100.0%").performClick()
+        compose.onNodeWithText("第8位 ▾").assertIsDisplayed()
+        compose.onNodeWithTag("gauge-7").assertContentDescriptionEquals("预测数字7，概率100.00%")
+        screenshot("sequence-dashboard.png")
+    }
 }

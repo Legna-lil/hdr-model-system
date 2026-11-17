@@ -18,6 +18,39 @@ import java.sql.SQLException;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class RecognitionRecordMigrationTests {
+    @Test
+    void backfillsSequenceMeanAndLeavesInvalidDetailsUntouched() throws Exception {
+        var source=legacyDatabase();
+        RecognitionRecordMigration.migrate(source);
+        try (var connection=source.getConnection(); var statement=connection.createStatement()) {
+            statement.execute("INSERT INTO recognition_record(model_id,client_type,predicted_text,probabilities,latency_ms) VALUES(1,'WEB','01','[{\"confidence\":0.6},{\"confidence\":1.0}]',1)");
+            statement.execute("INSERT INTO recognition_record(model_id,client_type,predicted_text,probabilities,latency_ms) VALUES(1,'WEB','02','broken-json',1)");
+        }
+        com.hdr.backend.config.SequenceRecordMigration.migrate(source);
+        com.hdr.backend.config.SequenceRecordMigration.migrate(source);
+        try (var connection=source.getConnection(); var statement=connection.createStatement()) {
+            try (var rows=statement.executeQuery("SELECT confidence FROM recognition_record WHERE predicted_text='01'")) {
+                assertThat(rows.next()).isTrue(); assertThat(rows.getDouble(1)).isEqualTo(0.8);
+            }
+            assertThat(number(connection,"SELECT COUNT(*) FROM recognition_record WHERE predicted_text='02' AND confidence IS NULL")).isEqualTo(1);
+            assertThat(number(connection,"SELECT COUNT(*) FROM recognition_record WHERE predicted_digit=7 AND confidence=0.9")).isEqualTo(1);
+        }
+    }
+    @Test
+    void sequenceUpgradePreservesLegacyRowsAndIsIdempotent() throws Exception {
+        var source = legacyDatabase();
+        try (var connection = source.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE recognition_record DROP COLUMN predicted_text");
+        }
+        RecognitionRecordMigration.migrate(source);
+        com.hdr.backend.config.SequenceRecordMigration.migrate(source);
+        com.hdr.backend.config.SequenceRecordMigration.migrate(source);
+        try (var connection = source.getConnection()) {
+            assertThat(number(connection,"SELECT COUNT(*) FROM recognition_record WHERE predicted_digit=7 AND predicted_text IS NULL")).isEqualTo(1);
+            assertThat(number(connection,"SELECT COUNT(*) FROM pragma_table_info('recognition_record') WHERE name='predicted_text'")).isEqualTo(1);
+            assertThat(number(connection,"SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_user_time'")).isEqualTo(1);
+        }
+    }
 
     private SQLiteDataSource legacyDatabase() throws Exception {
         var dataSource = new SQLiteDataSource();

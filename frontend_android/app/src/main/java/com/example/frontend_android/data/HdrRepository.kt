@@ -19,7 +19,7 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
             HistoryRecord(row.getLong("id"), row.optString("createdAt"),
                 if (row.isNull("predictedDigit")) null else row.getInt("predictedDigit"),
                 if (row.isNull("confidence")) null else row.getDouble("confidence"),
-                row.getString("modelId"), row.getInt("success") == 1, row.optString("errorCode"), row.getLong("latencyMs"))
+                row.getString("modelId"), row.getInt("success") == 1, row.optString("errorCode"), row.getLong("latencyMs"), if (row.isNull("predictedText")) null else row.getString("predictedText"))
         }, value.getInt("page"), value.getLong("total"))
     }
     suspend fun clearHistory() { call(sessions.state.value, "/api/recognition/records", "DELETE") }
@@ -74,8 +74,20 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
         call(snapshot, Endpoints.DEACTIVATE, "POST", JSONObject().put("password", password))
         sessions.logout(snapshot)
     }
-    suspend fun predict(png: ByteArray): Prediction {
+    suspend fun predict(png: ByteArray, sequence: Boolean = false): Prediction {
+        if (sequence) {
+            val value = call(sessions.state.value, "/api/recognition/predict-sequence", "POST", png = png) as JSONObject
+            val array = value.getJSONArray("digits")
+            val digits = (0 until array.length()).map { parsePrediction(array.getJSONObject(it)) }
+            val text = value.getString("text")
+            val model = value.getString("modelId")
+            require(text.matches(Regex("[0-9]{1,8}")) && digits.joinToString("") { it.digit.toString() } == text && digits.all { it.modelId == model }) { "数字串响应不合法" }
+            return digits.first().copy(text = text, digits = digits, historySaved = value.getBoolean("historySaved"))
+        }
         val value = call(sessions.state.value, Endpoints.PREDICT, "POST", png = png) as JSONObject
+        return parsePrediction(value)
+    }
+    private fun parsePrediction(value: JSONObject): Prediction {
         val array = value.getJSONArray("probabilities")
         val probabilities = (0 until array.length()).map { array.getDouble(it).toFloat() }
         val digit = value.getInt("prediction")

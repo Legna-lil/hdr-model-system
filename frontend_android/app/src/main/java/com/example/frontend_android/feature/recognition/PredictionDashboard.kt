@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -26,7 +26,8 @@ private val ResultGreen = Color(0xFF31965E)
 
 @Composable
 fun PredictionDashboard(state: RecognitionState, modifier: Modifier = Modifier, onRefreshModel: () -> Unit) {
-    val result = state.result
+    var selected by remember(state.result) { mutableStateOf(0) }
+    val result = state.result?.digits?.getOrNull(selected) ?: state.result
     val alternatives = if (result == null) List<Int?>(9) { null }
         else (0..9).filter { it != result.digit }.sortedByDescending { result.probabilities[it] }
     Card(modifier.testTag("prediction-result"), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -37,6 +38,21 @@ fun PredictionDashboard(state: RecognitionState, modifier: Modifier = Modifier, 
                 Text(result?.modelId ?: state.model?.id ?: "未获取 · 点此重试", Modifier.weight(1f),
                     style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp)
+            }
+            state.result?.text?.let { text ->
+                var expanded by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, maxLines = 1)
+                    Box {
+                        TextButton(onClick = { expanded = true }) { Text("第${selected+1}位 ▾") }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            state.result.digits.forEachIndexed { index, digit ->
+                                DropdownMenuItem(text = { Text("第${index+1}位：${digit.digit} · ${String.format(Locale.ROOT, "%.1f%%",digit.confidence*100)}") },
+                                    onClick = { selected = index; expanded = false })
+                            }
+                        }
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ProbabilityGauge(result?.digit, result?.confidence, true, Modifier.weight(.42f).fillMaxHeight())

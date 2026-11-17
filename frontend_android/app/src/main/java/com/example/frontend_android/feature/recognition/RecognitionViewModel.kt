@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class RecognitionState(val strokes: List<List<InkPoint>> = emptyList(), val drawing: Boolean = false,
-                            val uploadedImage: ByteArray? = null,
+                            val uploadedImage: ByteArray? = null, val sequence: Boolean = false,
                             val busy: Boolean = false, val result: Prediction? = null, val error: String? = null,
                             val model: ActiveModel? = null, val modelMessage: String = "登录后查询当前模型",
                             val choices: List<ActiveModel> = emptyList())
@@ -49,6 +49,7 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
         ink.action()
         mutable.update { it.copy(strokes = ink.strokes, drawing = drawing, uploadedImage = null, result = null, error = null, busy = false) }
     }
+    fun mode(sequence: Boolean) { clear(); mutable.update { it.copy(sequence = sequence) } }
     fun begin(x: Float, y: Float) = edit({ begin(x, y) }, true)
     fun move(x: Float, y: Float) = edit({ move(x, y) }, true)
     fun end() { ink.end(); mutable.update { it.copy(drawing = false) } }
@@ -100,11 +101,12 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
         if (ink.isEmpty && uploaded == null) { mutable.update { it.copy(error = "请先手写或上传一个0–9数字") }; return }
         val revision = ink.revision
         val strokes = ink.strokes
+        val sequence = mutable.value.sequence
         mutable.update { it.copy(busy = true, result = null, error = null) }
         request = viewModelScope.launch {
             try {
-                val png = uploaded ?: withContext(Dispatchers.Default) { InkRenderer.png(strokes) }
-                val result = repository.predict(png)
+                val png = uploaded ?: withContext(Dispatchers.Default) { InkRenderer.png(strokes, width = if (sequence) 960 else 320) }
+                val result = repository.predict(png, sequence)
                 if (ink.revision == revision) mutable.update { it.copy(result = result) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {

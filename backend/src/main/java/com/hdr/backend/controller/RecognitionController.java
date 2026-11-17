@@ -28,6 +28,14 @@ public class RecognitionController {
         return new ApiResponse<>(200, Boolean.FALSE.equals(result.historySaved()) ? "识别完成，但历史保存失败" : "识别完成", false, result);
     }
 
+    @PostMapping(value="/predict-sequence", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<?> sequence(@RequestParam("file") MultipartFile file,
+            @RequestHeader(value="X-Client-Type",defaultValue="WEB") String clientType,
+            @RequestAttribute("authUser") AuthUserInfo user) {
+        if (!clientType.equals("WEB") && !clientType.equals("ANDROID")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"客户端来源不合法");
+        return new ApiResponse<>(200,"数字串识别完成",false,service.predictSequence(file,user.id(),clientType));
+    }
+
     @GetMapping("/records")
     public ApiResponse<?> records(@RequestParam(defaultValue = "1") int page,
                                   @RequestParam(defaultValue = "20") int size,

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS recognition_record (
     model_id        INTEGER NOT NULL,
     client_type     VARCHAR(16) NOT NULL,
     predicted_digit INTEGER NULL,
+    predicted_text  TEXT NULL,
     confidence      NUMERIC NULL,
     probabilities   TEXT NULL,
     latency_ms      INTEGER NOT NULL,

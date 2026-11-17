@@ -15,10 +15,10 @@ http.interceptors.response.use(response => { if (response.data.code !== 200) ret
 })
 export const api = { health:()=>http.get('/health'), dashboard:()=>http.get('/dashboard/summary', { timeout: 25000 }), models:()=>http.get('/models'), tasks:()=>http.get('/training/tasks'), task:id=>http.get('/training/tasks/'+encodeURIComponent(id)), users:search=>http.get('/users',{params:{search}}), statistics:()=>http.get('/statistics/summary'), register:data=>http.post('/auth/register', data), login:data=>http.post('/auth/login', data) }
 
-export function predictDigit(file, signal) {
+export function predictDigit(file, signal, sequence = false) {
   const form = new FormData()
   form.append('file', file, 'digit.png')
-  return http.post('/recognition/predict', form, { signal, timeout: 20000 })
+  return http.post(sequence ? '/recognition/predict-sequence' : '/recognition/predict', form, { signal, timeout: 20000 })
 }
 
 export const getTrainingOptions = () => http.get('/training/options')

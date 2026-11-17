@@ -39,6 +39,10 @@ class RecognitionApiTests extends AuthenticatedApiTest {
             forwarded.set(requestBody);
             if (!requestBody.contains("image-fixture") || !requestBody.contains("name=\"file\"")) { exchange.sendResponseHeaders(400, -1); exchange.close(); return; }
             String result = "{\"prediction\":7,\"confidence\":0.9,\"probabilities\":[0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.9,0.02,0.01],\"modelId\":\"" + model.get() + "\"}";
+            if (exchange.getRequestURI().getPath().equals("/predict-sequence")) {
+                String zero = "{\"prediction\":0,\"confidence\":1,\"probabilities\":[1,0,0,0,0,0,0,0,0,0],\"modelId\":\"lenet-mnist-001\",\"box\":[%d,0,%d,20]}";
+                result = "{\"text\":\"00\",\"modelId\":\"lenet-mnist-001\",\"digits\":[" + zero.formatted(0,10).replace("\"confidence\":1", "\"confidence\":0.6").replace("[1,0,0,0,0,0,0,0,0,0]", "[0.6,0.4,0,0,0,0,0,0,0,0]") + "," + zero.formatted(20,30) + "]}";
+            }
             byte[] content = result.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(upstreamStatus.get(), content.length);
@@ -53,8 +57,11 @@ class RecognitionApiTests extends AuthenticatedApiTest {
         return predict(type, data, "WEB");
     }
     HttpResponse<String> predict(String type, String data, String clientType) throws Exception {
+        return predict(type,data,clientType,"/predict");
+    }
+    HttpResponse<String> predict(String type, String data, String clientType, String endpoint) throws Exception {
         String body = "--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"digit.png\"\r\nContent-Type: " + type + "\r\n\r\n" + data + "\r\n--boundary--\r\n";
-        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/recognition/predict"))
+        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/recognition" + endpoint))
             .timeout(Duration.ofSeconds(5)).header("Authorization", "Bearer " + token).header("X-Client-Type", clientType).header("Content-Type", "multipart/form-data; boundary=boundary")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -126,6 +133,16 @@ class RecognitionApiTests extends AuthenticatedApiTest {
             upstreamStatus.set(500);
             assertThat(predict("image/png", "image-fixture").statusCode()).isEqualTo(502);
         } finally { upstreamStatus.set(200); }
+    }
+    @Order(8) @Test void sequenceCreatesOneHistoryRowAndKeepsLeadingZeros() throws Exception {
+        var response = predict("image/png","image-fixture","ANDROID","/predict-sequence");
+        assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200);
+        assertThat((String) JsonPath.read(response.body(),"$.data.text")).isEqualTo("00");
+        assertThat((Boolean) JsonPath.read(response.body(),"$.data.historySaved")).isTrue();
+        long uid = auth.authenticate("Bearer " + token).id();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id=?",Integer.class,uid)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT predicted_text FROM recognition_record WHERE user_id=?",String.class,uid)).isEqualTo("00");
+        assertThat(jdbc.queryForObject("SELECT confidence FROM recognition_record WHERE user_id=?",Double.class,uid)).isEqualTo(0.8);
     }
     @Order(99) @Test void unavailablePythonReturns503WithoutPrediction() throws Exception {
         python.stop(0);

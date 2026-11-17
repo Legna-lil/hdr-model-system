@@ -27,7 +27,7 @@ public class RecognitionRecordRepository {
 
     public RecognitionRecordPage findPage(long userId, int page, int size) {
         List<RecognitionRecord> items = jdbc.query(
-                "SELECT r.id, r.predicted_digit, r.confidence, r.probabilities, m.version, r.success, r.error_code, r.latency_ms, r.client_type, r.created_at "
+                "SELECT r.id, coalesce(r.predicted_text, cast(r.predicted_digit as text)) AS predicted_text, r.predicted_digit, r.confidence, r.probabilities, m.version, r.success, r.error_code, r.latency_ms, r.client_type, r.created_at "
                         + "FROM recognition_record r JOIN model m ON m.id = r.model_id "
                         + "WHERE r.user_id = ? ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?",
                 (rs, rowNum) -> new RecognitionRecord(
@@ -40,10 +40,15 @@ public class RecognitionRecordRepository {
                         rs.getString("error_code"),
                         rs.getLong("latency_ms"),
                         rs.getString("client_type"),
-                        rs.getString("created_at")),
+                        rs.getString("created_at"), rs.getString("predicted_text")),
                 userId, size, (page - 1L) * size);
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id = ?", Long.class, userId);
         return new RecognitionRecordPage(items, page, size, total == null ? 0L : total);
+    }
+
+    public void insertSequence(long userId, long modelId, String clientType, String text, String details, Double confidence, long latency, int success, String errorCode) {
+        jdbc.update("INSERT INTO recognition_record(user_id,model_id,client_type,predicted_text,probabilities,confidence,latency_ms,success,error_code) VALUES(?,?,?,?,?,?,?,?,?)",
+            userId,modelId,clientType,text,details,confidence,latency,success,errorCode);
     }
 
     public int deleteForUser(long userId) {

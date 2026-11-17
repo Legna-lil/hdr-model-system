@@ -163,7 +163,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `GET /api/auth/me` | 校验 JWT 后返回当前数据库中的用户身份 | sys_user | false |
 | `POST /api/auth/password` | 已登录用户验证原密码并修改自己的密码 | sys_user | false |
 | `POST /api/auth/deactivate` | 当前用户验证密码后自助注销 | sys_user实体删除 | false |
-| `GET /api/statistics/summary` | 识别统计图表（演示数据） | Java 内置演示数据 | true |
+| `GET /api/statistics/summary` | 当前账号近7天识别统计（北京时间） | SQLite recognition_record | false |
 | `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
 | `GET /api/recognition/records` | 当前用户识别历史，分页 | recognition_record | false |
 
@@ -173,7 +173,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 
 ## 7. 校验与错误规则（已实现）
 
-- 响应统一为 `{code, message, demo, data}`；当前仅 `GET /api/statistics/summary` 返回 `demo=true`。
+- 响应统一为 `{code, message, demo, data}`；统计接口已改为真实历史聚合，`GET /api/statistics/summary` 返回 `demo=false`。
 - 鉴权范围：`/api/**` 除 `/api/health`、`/api/auth/register`、`/api/auth/login` 外均要求 `Authorization: Bearer <token>`。校验签名、issuer、过期时间、uid/subject，以及数据库中的删除和停用状态；角色以当前数据库为准，不信任客户端缓存或 JWT 中旧的 role。
 - `GET /api/users`：仅 ADMIN 可访问，普通用户返回 403；未登录或凭证失效返回 401。`search` 超过 50 字符返回 400；查询去除首尾空格，按用户名忽略大小写包含匹配；只返回 `deleted = 0` 的行。
 - `POST /api/auth/register`：`username` 匹配 `^[A-Za-z0-9_]{3,32}$`（否则 400）；`password` 6–64 位、不能全部为空白、UTF-8 编码不超过 72 字节，不裁剪正常密码中的空格（否则 400）；`nickname` 不超过 32 字符（否则 400）。用户名重复返回 409；角色固定 USER，成功返回 `{id, username, nickname, role, status, createdAt}`。
@@ -190,6 +190,8 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - Python 不可用或任务请求超时返回明确503，不回退演示数据。提交超时意味着结果不确定，应先刷新任务列表再决定是否重试。进度按完整 Epoch 计算，前端每2秒轮询。
 - `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
 - `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
+- `POST /api/recognition/predict-sequence`：同样的PNG上传/登录/来源约束，单行1–8位且数字间留空隙。成功返回 `{text,digits,modelId,historySaved}`；text为字符串保留前导零，digits按从左至右排列，每项含prediction/confidence/probabilities/modelId/box，box为输入图片像素坐标 `[left,top,right,bottom]`。用户当前模型在请求开始固定，整串共用，不接受前端指定其他模型。
+- 历史表新增可空 `predicted_text TEXT`，启动增量迁移，不删除旧数据。`GET /api/recognition/records` 新增predictedText，旧单数字记录自动回退为原数字字符串。数字串一次提交写一行：predicted_digit为NULL，confidence为逐位置信度的算术均值（非整串正确概率），predicted_text为整串，probabilities为逐位详情JSON；失败行text为空。单数字原字段保持原含义，删除仍仅按当前用户。
 - `POST /api/models/{id}/activate`：登录用户切换自己的当前识别模型；目标需在该身份可见的已成功实验模型列表中，且 Python 验证权重可加载。不存在或无权使用返回 404，服务/权重异常不改变原选择；成功 200。`GET /api/models` 的 active 表示该账号当前选择，默认 lenet-mnist-001。选择保存在 sys_user.active_model_id，每账号只有一个值，客户端无法替别人指定模型。
 - 预测时 modelId 由 Java 从当前账号选择中读取，Python 只执行本次指定模型，不修改全局默认模型；结果 modelId 必须一致，历史使用本次模型记录。切换不会重新训练、覆盖权重或改变其他账号选择。
 - 识别来源请求头 `X-Client-Type` 接受 `WEB` / `ANDROID`，缺省 `WEB`，其他值 400；该字段仅用于来源展示，不作为权限依据。Android 上传 PNG 时发送 `ANDROID`。
@@ -213,3 +215,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - 本文与当前实现保持一致；数据库结构或接口发生变更时，应同步更新本文并在 `docs/ai-history/` 追加工作记录。
 - 新增数据集或模型结构时，更新应用层注册表与对应测试，参见 `docs/guides/adding-datasets.md`。
 - 需求说明书第 5 章与本文不一致处以本文为准。
+
+数字串置信度升级：已有成功数字串且confidence为空时，启动迁移按有效逐位详情回填均值；详情损坏、不完整或数值非法时保留空值。单数字记录与失败记录保持原语义。
+
+识别统计（2026-11-17）：`GET /api/statistics/summary` 需登录，按服务端当前账号过滤，管理员也只统计自己；不依赖 Python。统计窗口为北京时间今天及之前6天，返回dates（完整年月日）、recognitionTrend（每天已保存提交数，含失败）、digitDistribution（0–9成功结果逐位计数，数字串00127贡献两个0、一个1、一个2、一个7）、modelNames/modelUsage（模型标识与成功提交数）、successCount/failureCount。趋势和模型使用都按一次提交计一次。缺失日期补0，无数据返回真实零值/空模型列表，查询失败不回退演示值。清除历史后重新计算；已删除记录不在统计中。下方历史列表仍包含所有日期。

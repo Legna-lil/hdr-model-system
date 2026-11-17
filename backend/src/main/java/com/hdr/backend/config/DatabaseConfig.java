@@ -25,7 +25,10 @@ public class DatabaseConfig {
     @Bean
     @DependsOnDatabaseInitialization
     public InitializingBean recognitionRecordMigration(DataSource source) {
-        return () -> RecognitionRecordMigration.migrate(source);
+        return () -> {
+            RecognitionRecordMigration.migrate(source);
+            SequenceRecordMigration.migrate(source);
+        };
     }
 
     @Bean

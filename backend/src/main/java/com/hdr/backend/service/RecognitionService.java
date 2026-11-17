@@ -54,6 +54,37 @@ public class RecognitionService {
         }
     }
 
+    public com.hdr.backend.dto.SequencePrediction predictSequence(MultipartFile file, long userId, String clientType) {
+        String selected = models.current(userId);
+        long start = System.currentTimeMillis();
+        try {
+            if (file.getSize()>2*1024*1024) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"图片不能超过2 MB");
+            if (file.isEmpty() || !MediaType.IMAGE_PNG_VALUE.equalsIgnoreCase(file.getContentType()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请上传非空PNG图片");
+            var resource = new ByteArrayResource(file.getBytes()) { @Override public String getFilename() { return "digits.png"; } };
+            var parts = new LinkedMultiValueMap<String,Object>();
+            var headers = new HttpHeaders(); headers.setContentType(MediaType.IMAGE_PNG);
+            parts.add("file",new HttpEntity<>(resource,headers)); parts.add("modelId",selected);
+            var result = client.post().uri("/predict-sequence").contentType(MediaType.MULTIPART_FORM_DATA).body(parts)
+                .retrieve().body(com.hdr.backend.dto.SequencePrediction.class);
+            if (result==null || !result.valid(selected)) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"数字串响应不合法");
+            boolean saved = false;
+            try {
+                String details = new tools.jackson.databind.ObjectMapper().writeValueAsString(result.digits());
+                records.insertSequence(userId,models.resolveModelId(selected),clientType,result.text(),details,result.meanConfidence(),System.currentTimeMillis()-start,1,null);
+                saved=true;
+            } catch (Exception error) { log.warn("Sequence history write failed: userId={}",userId,error); }
+            return new com.hdr.backend.dto.SequencePrediction(result.text(),result.digits(),selected,saved);
+        } catch (Exception error) {
+            int code = error instanceof ResponseStatusException e ? e.getStatusCode().value() :
+                error instanceof RestClientResponseException e ? (e.getStatusCode().value()==413?413:e.getStatusCode().is4xxClientError()?400:502) :
+                error instanceof ResourceAccessException ? 503 : 502;
+            try { records.insertSequence(userId,models.resolveModelId(selected),clientType,null,null,null,System.currentTimeMillis()-start,0,String.valueOf(code)); }
+            catch (RuntimeException writeError) { log.warn("Sequence failure history write failed: userId={}",userId,writeError); }
+            throw new ResponseStatusException(HttpStatus.valueOf(code),"数字串识别失败，请确认服务可用、单行书写1–8个数字并留有间隔");
+        }
+    }
+
     private Prediction doPredict(MultipartFile file, String selected) {
         if (file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请上传非空 PNG 图片");
         if (file.getSize() > 2 * 1024 * 1024) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "图片不能超过 2 MB");

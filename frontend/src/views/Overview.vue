@@ -162,7 +162,7 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
         </div>
         <div class="panel-foot">
           <span>最佳准确率来自 MNIST 测试集，不等于网页手写识别准确率。</span>
-          <RouterLink to="/statistics" style="color: var(--ink-3)">识别统计仍为演示数据 →</RouterLink>
+          <RouterLink to="/statistics" style="color: var(--ink-3)">查看真实识别统计 →</RouterLink>
         </div>
       </section>
     </RemoteState>
