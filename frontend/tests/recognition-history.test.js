@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ref } from 'vue'
-import { createHistoryLoader, formatHistoryTime } from '../src/utils/recognition-history.js'
+import { createHistoryLoader, createModelNameLookup, formatHistoryTime } from '../src/utils/recognition-history.js'
 
 function fixture() {
   const requests = []
@@ -41,4 +41,17 @@ test('history timestamps from SQLite UTC are shown explicitly in Beijing time', 
   assert.equal(formatHistoryTime('2026-11-11 20:30:00'), '2026-11-12 04:30:00')
   assert.equal(formatHistoryTime(null), '—')
   assert.equal(formatHistoryTime('invalid'), '—')
+})
+
+test('history and statistics resolve model IDs to catalogue names with a fallback for older records', () => {
+  const emnistId = 'model-train_4b8f534603364a22a7d3c59e583b14a3'
+  const mnistId = 'model-train_c8c9a67979084880a6e8d8239818113c'
+  const modelName = createModelNameLookup([
+    { id: 'lenet-mnist-001', name: 'lenet-mnist-001' },
+    { id: mnistId, name: 'lenet-mnist-002' },
+    { id: emnistId, name: 'lenet-emnist-v1' },
+  ])
+  const ids = [emnistId, 'deleted-model', mnistId, 'lenet-mnist-001']
+  assert.deepEqual(ids.map(modelName), ['lenet-emnist-v1', 'deleted-model', 'lenet-mnist-002', 'lenet-mnist-001'])
+  assert.equal(createModelNameLookup(null)(emnistId), emnistId)
 })

@@ -12,5 +12,5 @@ public final class RecognitionData {
 
     public record RecognitionRecordPage(List<RecognitionRecord> items, int page, int size, long total) {}
 
-    public record RecordFilters(List<String> models) {}
+    public record RecordFilters(List<String> models, long total) {}
 }

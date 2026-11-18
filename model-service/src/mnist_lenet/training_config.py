@@ -14,7 +14,8 @@ CONSTRAINTS = {"epochs": {"type": "integer", "min": 1, "max": 1000},
                "batchSize": {"type": "integer", "min": 1, "max": 4096},
                "learningRate": {"type": "number", "min": 0.000001, "max": 1},
                "seed": {"type": "integer", "min": 0, "max": 4294967295},
-               "experimentName": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}}
+               "experimentName": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"},
+               "modelName": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}}
 
 
 def config_values(cfg: dict, *, legacy_dataset="mnist"):
@@ -27,18 +28,20 @@ def config_values(cfg: dict, *, legacy_dataset="mnist"):
             "learningRate": training.get("lr"), "optimizer": training.get("optimizer"),
             "scheduler": (training.get("scheduler") or {}).get("type"),
             "seed": cfg.get("experiment", {}).get("seed"),
-            "experimentName": cfg.get("experiment", {}).get("name")}
+            "experimentName": cfg.get("experiment", {}).get("name"),
+            "modelName": cfg.get("model", {}).get("display_name")}
 
 
 def validate_options(values: dict, *, cache_dir=None):
     values = dict(values)
-    if values.get("experimentName") == "":
-        values["experimentName"] = None
+    for field in ("experimentName", "modelName"):
+        if values.get(field) == "":
+            values[field] = None
     for field, constraint in CONSTRAINTS.items():
         value = values.get(field)
-        if field == "experimentName":
+        if constraint["type"] == "string":
             if value is not None and (not isinstance(value, str) or not re.fullmatch(constraint["pattern"], value)):
-                raise ValueError("experimentName 仅允许 1–64 位字母、数字、下划线和连字符，以字母或数字开头")
+                raise ValueError(f"{field} 仅允许 1–64 位字母、数字、下划线和连字符，以字母或数字开头")
             continue
         correct_type = type(value) is int if constraint["type"] == "integer" else type(value) in (int, float)
         if not correct_type or not constraint["min"] <= value <= constraint["max"] or not math.isfinite(value):
@@ -85,6 +88,9 @@ def to_yaml_config(values: dict, base: dict | None = None):
     entry = DATASETS[values["datasetId"]]
     cfg["data"] = {**entry["default_data"], "dataset_id": values["datasetId"], "batch_size": values["batchSize"]}
     cfg["model"].update(name=values["modelType"], num_classes=entry["metadata"]["numClasses"])
+    cfg["model"].pop("display_name", None)
+    if values.get("modelName") is not None:
+        cfg["model"]["display_name"] = values["modelName"]
     cfg["training"].update(epochs=values["epochs"], lr=values["learningRate"], optimizer=values["optimizer"])
     cfg["training"]["scheduler"] = {"type": values["scheduler"]}
     cfg["experiment"]["seed"] = values["seed"]

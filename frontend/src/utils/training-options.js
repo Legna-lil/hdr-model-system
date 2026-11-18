@@ -11,7 +11,7 @@ export function validateTrainingParams(params, options) {
   for (const [field, rule] of Object.entries(options?.constraints || {})) {
     const value = params[field]
     if (rule.type === 'string') {
-      if (value && (typeof value !== 'string' || value.length > rule.maxLength || !new RegExp(rule.pattern).test(value))) errors[field] = '实验名格式不符合服务端约束'
+      if (value != null && value !== '' && (typeof value !== 'string' || value.length > rule.maxLength || !new RegExp(rule.pattern).test(value))) errors[field] = field === 'modelName' ? '模型名称格式不符合服务端约束' : '实验名格式不符合服务端约束'
     } else if (typeof value !== 'number' || !Number.isFinite(value) || (rule.type === 'integer' && !Number.isInteger(value)) || value < rule.min || value > rule.max) {
       errors[field] = `请输入 ${rule.min}–${rule.max} 的${rule.type === 'integer' ? '整数' : '数值'}`
     }

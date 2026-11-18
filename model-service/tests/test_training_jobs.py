@@ -97,7 +97,7 @@ class TrainingJobTests(unittest.TestCase):
             cfg['data']['cache_dir'] = str(data_root)
             run_training(cfg, report, stop)
         manager = self.manager(real_runner)
-        job = manager.create({**self.params, 'batchSize': 16}, 7, 'fixture')
+        job = manager.create({**self.params, 'batchSize': 16, 'modelName': 'LeNet-Fixture-v1'}, 7, 'fixture')
         # Small real MNIST fixture; this is not a full-dataset accuracy evaluation.
         for _ in range(500):
             done = manager.get(job['id'])
@@ -111,6 +111,10 @@ class TrainingJobTests(unittest.TestCase):
         catalog = ExperimentRepository(ROOT / 'runs', online_root=self.root)
         model = next(m for m in catalog.models() if m['experimentId'] == job['id'])
         self.assertFalse(model['active'])
+        self.assertEqual(model['name'], 'LeNet-Fixture-v1')
+        self.assertEqual(model['architecture'], 'lenet')
+        self.assertEqual(done['parameters']['modelName'], 'LeNet-Fixture-v1')
+        self.assertNotEqual(done['name'], model['name'])
         self.assertEqual(model['accuracy'], done['bestAccuracy'])
 
     def test_atomic_state_write_retries_transient_windows_sharing_conflicts(self):

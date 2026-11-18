@@ -30,12 +30,15 @@ const { data: models, loading: modelsLoading, error: modelsError, reload: reload
 const currentModel = computed(() => models.value?.find(model => model.active))
 const selectedModel = ref('')
 const switching = ref(false)
+function modelName(id) {
+  return models.value?.find(model => model.id === id)?.name || '名称暂不可用'
+}
 async function switchModel() {
   const id = selectedModel.value
   const token = auth.getToken()
   if (!id || id === currentModel.value?.id || switching.value) return
   try {
-    await ElMessageBox.confirm(`将当前账号的识别模型切换为 ${id}？其他用户不受影响。`, '切换模型', {
+    await ElMessageBox.confirm(`将当前账号的识别模型切换为 ${modelName(id)}？其他用户不受影响。`, '切换模型', {
       confirmButtonText: '确认切换', cancelButtonText: '取消',
     })
   } catch { return }
@@ -167,11 +170,11 @@ onBeforeUnmount(invalidate)
         <el-button link :disabled="switching || modelsLoading" @click="reloadModels">刷新模型</el-button>
       </div>
       <div class="panel-body">
-        <p>当前模型：<span class="mono">{{ currentModel?.id || (modelsLoading ? '正在加载…' : '暂未获取') }}</span></p>
+        <p>当前模型：<span class="mono">{{ currentModel?.name || (modelsLoading ? '正在加载…' : '暂未获取') }}</span></p>
         <p v-if="modelsError" role="alert" style="color: var(--danger)">{{ modelsError }}</p>
         <div class="row" style="margin-top: 12px; flex-wrap: wrap; gap: 12px">
           <el-select v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" style="width: min(100%, 420px)" :loading="modelsLoading" :disabled="switching || loading || importing">
-            <el-option v-for="model in models || []" :key="model.id" :value="model.id" :label="model.id + (model.active ? '（当前）' : '')" />
+            <el-option v-for="model in models || []" :key="model.id" :value="model.id" :label="`${model.name}${model.active ? '（当前）' : ''}`" />
           </el-select>
           <el-button type="primary" :loading="switching" :disabled="modelsLoading || !!modelsError || loading || importing || !selectedModel || selectedModel === currentModel?.id" @click="switchModel">切换模型</el-button>
         </div>
@@ -217,7 +220,7 @@ onBeforeUnmount(invalidate)
       <section class="panel" :aria-busy="loading">
         <div class="panel-head">
           <h2 class="panel-title">识别结果</h2>
-          <span v-if="result" class="panel-meta mono">{{ result.modelId }}</span>
+          <span v-if="result" class="panel-meta mono">{{ modelName(result.modelId) }}</span>
         </div>
 
         <div v-if="error" class="notice" role="alert" style="margin: 16px">
@@ -242,8 +245,8 @@ onBeforeUnmount(invalidate)
             <div class="prediction-meta">
               <span>置信度</span>
               <b>{{ (result.confidence * 100).toFixed(2) }}%</b>
-              <span>模型标识</span>
-              <span class="mono">{{ result.modelId }}</span>
+              <span>模型名称</span>
+              <span class="mono">{{ modelName(result.modelId) }}</span>
             </div>
           </div>
 

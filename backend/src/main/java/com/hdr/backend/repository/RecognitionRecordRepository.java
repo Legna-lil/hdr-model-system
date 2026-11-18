@@ -64,11 +64,13 @@ public class RecognitionRecordRepository {
     }
 
     public RecordFilters findFilters(long userId) {
-        List<String> models = jdbc.queryForList(
-                "SELECT m.version FROM recognition_record r JOIN model m ON m.id = r.model_id "
-                        + "WHERE r.user_id = ? GROUP BY m.version ORDER BY COUNT(*) DESC, m.version",
-                String.class, userId);
-        return new RecordFilters(models);
+        record ModelCount(String version, long count) {}
+        var counts = jdbc.query(
+                "SELECT m.version, COUNT(*) AS total FROM recognition_record r JOIN model m ON m.id = r.model_id "
+                        + "WHERE r.user_id = ? GROUP BY m.version ORDER BY total DESC, m.version",
+                (rs, row) -> new ModelCount(rs.getString("version"), rs.getLong("total")), userId);
+        return new RecordFilters(counts.stream().map(ModelCount::version).toList(),
+                counts.stream().mapToLong(ModelCount::count).sum());
     }
 
     public void insertSequence(long userId, long modelId, String clientType, String text, String details, Double confidence, long latency, int success, String errorCode) {

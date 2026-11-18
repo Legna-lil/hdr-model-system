@@ -138,6 +138,9 @@ class RecognitionRecordApiTests extends AuthenticatedApiTest {
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat((java.util.List<String>) JsonPath.read(response.body(), "$.data.models"))
                 .containsExactly("filter-a", ModelRepository.BUILTIN_MODEL_ID);
+        var emptyResults = get("/api/recognition/records?success=0", token);
+        assertThat((Integer) JsonPath.read(emptyResults.body(), "$.data.total")).isZero();
+        assertThat((Integer) JsonPath.read(response.body(), "$.data.total")).isEqualTo(3);
     }
 
     @Test

@@ -92,13 +92,15 @@ class ExperimentApiTests extends AuthenticatedApiTest {
     @Order(2) @Test void selectionIsPerUserAndFailureKeepsOldModel() throws Exception {
         long uid = auth.authenticate("Bearer " + token).id();
         var other = auth.register(new com.hdr.backend.dto.AuthData.RegisterRequest("select_" + System.nanoTime(), "fixture-password", null));
-        modelList.set("[" + MODEL + ",{\"id\":\"candidate\",\"name\":\"candidate\",\"architecture\":\"lenet\",\"active\":false,\"ownerId\":" + uid + "}]");
+        modelList.set("[" + MODEL + ",{\"id\":\"candidate\",\"name\":\"candidate\",\"architecture\":\"lenet\",\"datasetId\":\"emnist_mnist\",\"active\":false,\"ownerId\":" + uid + "}]");
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/models/candidate/activate"))
             .header("Authorization","Bearer " + token).POST(HttpRequest.BodyPublishers.noBody()).build();
         try {
             var selected = HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.ofString());
             assertThat(selected.statusCode()).withFailMessage(selected.body()).isEqualTo(200);
             assertThat(selections.current(uid)).isEqualTo("candidate");
+            assertThat(jdbc.queryForObject("SELECT dataset_id FROM model WHERE version='candidate'",String.class)).isEqualTo("emnist_mnist");
+            assertThat(get("/models").body()).contains("\"datasetId\":\"emnist_mnist\"");
             assertThat(selections.current(other.id())).isEqualTo("lenet-mnist-001");
             assertThat(get("/models").body()).contains("\"active\":true");
             String otherToken = auth.login(new com.hdr.backend.dto.AuthData.LoginRequest(other.username(),"fixture-password")).token();

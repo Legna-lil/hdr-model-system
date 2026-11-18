@@ -41,3 +41,4 @@ export const getTrainingJob = id => http.get('/training/jobs/' + encodeURICompon
 export const cancelTrainingJob = id => http.post('/training/jobs/' + encodeURIComponent(id) + '/cancel')
 
 export const activateModel = id => http.post('/models/' + encodeURIComponent(id) + '/activate', null, { timeout: 30000 })
+export const deleteModel = id => http.delete('/models/' + encodeURIComponent(id))

@@ -42,6 +42,7 @@ class ExperimentApiTests(unittest.TestCase):
         model = next(model for model in models.json() if model['id'] == 'lenet-mnist-001')
         self.assertEqual(model["id"], self.client.get("/health").json()["modelId"])
         self.assertTrue(model["active"])
+        self.assertEqual(model["datasetId"], "mnist")
         self.assertIsNone(model["version"])
         self.assertIsNone(model["trainedAt"])
         self.assertEqual([w["fileName"] for w in model["weights"] if w["active"]], ["best_model.pth"])
@@ -80,6 +81,53 @@ class ExperimentFileTests(unittest.TestCase):
     def write(self):
         (self.directory / "config.yaml").write_text(yaml.safe_dump(self.config), encoding="utf-8")
         (self.directory / "history.json").write_text(json.dumps(self.history), encoding="utf-8")
+
+    def test_model_catalog_displays_named_models_under_their_original_ids(self):
+        mnist_id = 'train_c8c9a67979084880a6e8d8239818113c'
+        emnist_id = 'train_4b8f534603364a22a7d3c59e583b14a3'
+        new_id = 'train_' + 'b' * 32
+        for run_id, dataset_id, name in (
+            (mnist_id, 'mnist', None),
+            (emnist_id, 'emnist_mnist', 'LeNet-EMNIST-v1'),
+            (new_id, 'mnist', 'My next model'),
+        ):
+            run = self.root / 'online' / run_id
+            run.mkdir(parents=True)
+            config = {**self.config, 'model': {'name': 'lenet', 'display_name': name}}
+            (run / 'config.yaml').write_text(yaml.safe_dump(config), encoding='utf-8')
+            (run / 'history.json').write_text(json.dumps(self.history), encoding='utf-8')
+            (run / 'state.json').write_text(json.dumps({'status': 'SUCCEEDED', 'datasetName': dataset_id,
+                'parameters': {'datasetId': dataset_id}, 'finishedAt': None, 'name': 'fixture', 'ownerId': 1}),
+                encoding='utf-8')
+
+        self.assertEqual({row['id']: row['name'] for row in self.repository.models()}, {
+            'lenet-mnist-001': 'lenet-mnist-001',
+            'model-' + mnist_id: 'lenet-mnist-002',
+            'model-' + emnist_id: 'lenet-emnist-v1',
+            'model-' + new_id: 'My next model',
+        })
+
+    def test_deleted_online_weights_cannot_be_loaded_but_experiment_remains(self):
+        from unittest.mock import patch
+        from fastapi import HTTPException
+        from api.main import selected_predictor
+        run_id = 'train_' + 'a' * 32
+        run = self.root / 'online' / run_id
+        run.mkdir(parents=True)
+        for name in ('config.yaml', 'history.json'):
+            (run / name).write_bytes((self.directory / name).read_bytes())
+        (run / 'state.json').write_text(json.dumps({'status': 'SUCCEEDED', 'datasetName': 'MNIST',
+            'parameters': {'datasetId': 'mnist'}, 'finishedAt': None, 'name': 'fixture', 'ownerId': 1}), encoding='utf-8')
+        model_id = 'model-' + run_id
+        self.assertIn(model_id, [row['id'] for row in self.repository.models()])
+        (run / '.model-deleted').touch()
+        self.assertNotIn(model_id, [row['id'] for row in self.repository.models()])
+        self.assertEqual(self.repository.detail(run_id)['bestAccuracy'], 92.5)
+        with patch('api.main.experiments', self.repository), patch('api.main.Predictor') as load:
+            with self.assertRaises(HTTPException) as ctx:
+                selected_predictor(None, model_id)
+            self.assertEqual(ctx.exception.status_code, 404)
+            load.assert_not_called()
 
     def test_dynamic_epoch_count_and_missing_optional_values(self):
         detail = self.repository.detail("lenet_mnist")

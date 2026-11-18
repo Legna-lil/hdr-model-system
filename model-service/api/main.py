@@ -16,10 +16,10 @@ from mnist_lenet.datasets import dataset_catalog
 from mnist_lenet.models import model_capabilities
 from mnist_lenet.training_config import training_options
 if __package__:
-    from .experiments import ExperimentRepository
+    from .experiments import ExperimentRepository, DELETED_MODEL_MARKER
     from .training_jobs import JobManager
 else:
-    from experiments import ExperimentRepository
+    from experiments import ExperimentRepository, DELETED_MODEL_MARKER
     from training_jobs import JobManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +114,8 @@ def selected_predictor(request, model_id):
     if experiment_id is None:
         raise HTTPException(404, '模型不存在或训练尚未成功')
     directory = experiments.directory(experiment_id)
+    if (directory / DELETED_MODEL_MARKER).exists():
+        raise HTTPException(404, '模型已删除')
     try:
         predictor = Predictor(experiments.file(directory, 'config.yaml'), experiments.file(directory, 'best_model.pth'))
         with torch.inference_mode():

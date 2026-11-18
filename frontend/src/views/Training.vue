@@ -140,6 +140,10 @@ const range = key => {
                     <el-input v-model="params.experimentName" :maxlength="data.constraints.experimentName.maxLength" placeholder="留空则使用默认名称" />
                     <span class="field-hint">名称只用于展示；系统生成独立任务目录，重复名称不会覆盖原模型。</span>
                   </el-form-item>
+                  <el-form-item v-if="data.constraints.modelName" label="模型名称（可选）" prop="modelName" class="form-wide">
+                    <el-input v-model="params.modelName" :maxlength="data.constraints.modelName.maxLength" placeholder="例如 LeNet-EMNIST-v1" />
+                    <div class="muted">用于模型列表和切换。允许英文字母、数字、下划线和连字符，以字母或数字开头。</div>
+                  </el-form-item>
                 </div>
               </div>
             </el-form>
@@ -166,6 +170,7 @@ const range = key => {
                 <div><dt>优化器 / 调度器</dt><dd class="mono">{{ params.optimizer }} · {{ params.scheduler }}</dd></div>
                 <div><dt>随机种子</dt><dd class="mono">{{ params.seed }}</dd></div>
                 <div><dt>实验名称</dt><dd class="mono">{{ params.experimentName || '默认' }}</dd></div>
+                <div><dt>模型名称</dt><dd class="mono">{{ params.modelName || selectedModel?.name || '默认' }}</dd></div>
               </dl>
             </div>
             <div class="record-foot is-column">

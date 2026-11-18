@@ -166,7 +166,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `GET /api/statistics/summary` | 近7天识别统计，scope=self 当前账号 / scope=all 仅管理员全量（北京时间） | SQLite recognition_record | false |
 | `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
 | `GET /api/recognition/records` | 当前用户识别历史，分页，可按 model/clientType/success 筛选 | recognition_record | false |
-| `GET /api/recognition/record-filters` | 当前用户识别记录中出现过的去重模型标识 | recognition_record | false |
+| `GET /api/recognition/record-filters` | 当前账号历史中的去重模型标识及未筛选总数 | recognition_record | false |
 
 模型服务（FastAPI，仅 Spring Boot 内部调用，127.0.0.1:8000）：
 
@@ -186,6 +186,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - JWT 增加 credential 标记，使用签名密钥对当前用户 ID 和 BCrypt 哈希生成 HMAC 标记，token 不包含原密码或 BCrypt 哈希。每次鉴权对照当前密码状态，改密后该账号全部旧 token 失效；升级前不含标记的旧 token 需重新登录。此机制不等于通用 token 撤销列表。
 - 请求体为空或 JSON 损坏返回 400，Content-Type 不支持返回通用 415 提示，不再把认证错误提示为图片上传错误。
 - 在线训练参数沿用 `/training/options` 的统一契约，Java 保留原始 JSON 数字类型交由 Python 校验，拒绝额外字段、无效类型/范围和未支持组合。ownerId/ownerName 只从 Java 当前身份取得，浏览器不能指定。仅使用已有本地数据，不下载新数据集。
+- 在线训练可选 `modelName`，与 `experimentName` 分别用于模型和训练任务展示。名称支持 1–64 个英文字母、数字、下划线和连字符，以字母或数字开头。模型名称写入任务配置的 `model.display_name`，由 `/models` 返回。留空时沿用架构名称。模型 ID 和存储目录仍由系统生成。
 - 在线任务 ID 为 `train_` 加32位十六进制 UUID，非法 ID 400，不存在404；并发训练或终态任务取消返回409。状态为 QUEUED/RUNNING/CANCELLING/SUCCEEDED/FAILED/CANCELLED，取消后保留最后完整 Epoch，不伪造100%或准确率。提交返回 HTTP202、统一响应 code=200，表示已接收，最终成功必须看状态。
 - 普通用户仅能列出、读取和取消自己的在线任务，越权详情/取消403；ADMIN 可管理全部。成功在线实验与模型的列表、详情、概览也执行归属过滤，避免从历史接口绕过；原 lenet_mnist 等无 owner 的历史实验共享只读。
 - Python 不可用或任务请求超时返回明确503，不回退演示数据。提交超时意味着结果不确定，应先刷新任务列表再决定是否重试。进度按完整 Epoch 计算，前端每2秒轮询。
@@ -194,11 +195,14 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - `POST /api/recognition/predict-sequence`：同样的PNG上传/登录/来源约束，单行1–8位且数字间留空隙。成功返回 `{text,digits,modelId,historySaved}`；text为字符串保留前导零，digits按从左至右排列，每项含prediction/confidence/probabilities/modelId/box，box为输入图片像素坐标 `[left,top,right,bottom]`。用户当前模型在请求开始固定，整串共用，不接受前端指定其他模型。
 - 历史表新增可空 `predicted_text TEXT`，启动增量迁移，不删除旧数据。`GET /api/recognition/records` 新增predictedText，旧单数字记录自动回退为原数字字符串。数字串一次提交写一行：predicted_digit为NULL，confidence为逐位置信度的算术均值（非整串正确概率），predicted_text为整串，probabilities为逐位详情JSON；失败行text为空。单数字原字段保持原含义，删除仍仅按当前用户。
 - `POST /api/models/{id}/activate`：登录用户切换自己的当前识别模型；目标需在该身份可见的已成功实验模型列表中，且 Python 验证权重可加载。不存在或无权使用返回 404，服务/权重异常不改变原选择；成功 200。`GET /api/models` 的 active 表示该账号当前选择，默认 lenet-mnist-001。选择保存在 sys_user.active_model_id，每账号只有一个值，客户端无法替别人指定模型。
+- `GET /api/models` 的 `datasetId` 来自训练实验配置或旧实验登记元信息。激活非内置模型时采用该标识写入 `model.dataset_id`。来源缺失时返回 502，保留原模型选择。已登记模型再次激活时，可据实验元信息修正历史登记值。
+- `DELETE /api/models/{id}` 仅管理员可删除已成功的在线训练模型。操作永久移除最佳权重、最终权重和两份检查点，清空所有账号对该模型的选择并回到内置默认模型。训练任务、指标及识别历史继续保留。匿名请求返回 401，普通用户返回 403，未知模型返回 404，内置或未成功任务返回 409。文件删除失败返回 503，管理员可用相同 ID 重试。已开始的并发推理可能完成。
+- 删除要求 Java 和 Python 访问同一个在线训练目录。默认是 `model-service/runs/online/`，Java 默认相对于 `backend` 工作目录解析。若定制目录，两端配置同一个绝对路径 `HDR_TRAINING_ROOT`。
 - 预测时 modelId 由 Java 从当前账号选择中读取，Python 只执行本次指定模型，不修改全局默认模型；结果 modelId 必须一致，历史使用本次模型记录。切换不会重新训练、覆盖权重或改变其他账号选择。
 - 识别来源请求头 `X-Client-Type` 接受 `WEB` / `ANDROID`，缺省 `WEB`，其他值 400；该字段仅用于来源展示，不作为权限依据。Android 上传 PNG 时发送 `ANDROID`。
 - 识别成功响应新增 `data.historySaved`：`true` 表示历史已落库，`false` 表示识别成功但历史未保存；PC 与 Android 保留结果并显示保存失败提示。写入异常记录 WARN 日志；推理失败时保留原错误响应，历史写入失败另记日志，不改写成识别成功。未增加自动重试或持久化队列，不保证数据库故障期间的历史能够补写。
 - `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。可选筛选 `model`（匹配“模型”列显示的 `model.version`，去空格、长度 ≤ 80，否则 400）、`clientType`（仅 `WEB`/`ANDROID`，否则 400）、`success`（仅 `0`/`1`，否则 400），三者 AND 组合；无匹配返回空列表且 `total=0`。
-- `GET /api/recognition/record-filters`：需登录，仅返回当前账号识别记录中出现过的去重模型标识，按使用次数降序、标识升序；只读 SQLite，不依赖 Python 服务。
+- `GET /api/recognition/record-filters`：需登录，返回 `models`（当前账号历史中的去重模型标识，按使用次数降序、标识升序）和 `total`（该账号全部日期的未筛选历史总数）；只读 SQLite，不依赖 Python 服务。
 - `DELETE /api/recognition/records`：需登录，仅按服务端当前身份删除该账号全部识别历史（含成功、失败和各客户端来源）；不接受客户端指定目标用户，管理员同样只能清除自己。成功 200 / demo=false，data 为删除条数；空历史重复清除仍成功，未登录 401。不删除账号、模型或其他用户记录。PC 与 Android 都需确认弹窗后提交。删除语句之后新产生的识别记录不受影响。
 - 分页偏移使用 64 位运算，超出记录范围返回空列表；`createdAt` 沿用 SQLite 的 UTC 字符串（`YYYY-MM-DD HH:mm:ss`），PC 明确转为北京时间显示。既有记录不迁移，不把旧 UTC 时间改存为本地时间。
 - 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。

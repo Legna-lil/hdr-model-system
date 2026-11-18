@@ -122,7 +122,7 @@ class JobManager:
                           key=lambda row: row['createdAt'], reverse=True)
 
     def create(self, parameters, owner_id, owner_name):
-        expected = {'datasetId', 'modelType', 'epochs', 'batchSize', 'learningRate', 'optimizer', 'scheduler', 'seed', 'experimentName'}
+        expected = {'datasetId', 'modelType', 'epochs', 'batchSize', 'learningRate', 'optimizer', 'scheduler', 'seed', 'experimentName', 'modelName'}
         if parameters.keys() - expected:
             raise HTTPException(400, '包含不支持的训练参数')
         try:

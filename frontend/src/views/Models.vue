@@ -1,6 +1,8 @@
 <script setup>
-import { ref } from 'vue'
-import { api } from '../api'
+import { computed, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { api, deleteModel } from '../api'
+import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -10,6 +12,28 @@ import AppIcon from '../components/AppIcon.vue'
 
 const { data, loading, error, reload } = useRemote(api.models)
 const detail = ref(null)
+const isAdmin = computed(() => auth.user.value?.role === 'ADMIN')
+const deleting = ref(false)
+
+async function removeModel(id) {
+  const token = auth.getToken()
+  try {
+    await ElMessageBox.confirm(`永久删除 ${id} 的权重及检查点？所有选用此模型的账号将回到默认模型。`,
+      '删除模型', { type: 'warning', confirmButtonText: '永久删除', cancelButtonText: '取消' })
+  } catch { return }
+  if (!token || token !== auth.getToken() || deleting.value) return
+  deleting.value = true
+  try {
+    await deleteModel(id)
+    if (detail.value?.id === id) detail.value = null
+    await reload()
+    ElMessage.success('模型及权重已删除')
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    deleting.value = false
+  }
+}
 const display = value => (value === null || value === undefined || value === '' ? '未记录' : value)
 const roles = {
   best: '最佳推理权重',
@@ -35,7 +59,7 @@ const roles = {
           <table class="grid">
             <thead>
               <tr>
-                <th>模型标识</th>
+                <th>模型名称 / 标识</th>
                 <th>架构</th>
                 <th>关联实验</th>
                 <th>最佳 Test Accuracy</th>
@@ -45,7 +69,7 @@ const roles = {
             </thead>
             <tbody>
               <tr v-for="model in data" :key="model.id">
-                <td class="is-key mono">{{ model.id }}</td>
+                <td class="is-key"><b>{{ model.name || model.id }}</b><div class="muted mono">{{ model.id }}</div></td>
                 <td>{{ display(model.architecture) }}</td>
                 <td class="mono">{{ display(model.experimentId) }}</td>
                 <td class="mono">
@@ -59,6 +83,7 @@ const roles = {
                 </td>
                 <td style="text-align: right">
                   <el-button link @click="detail = model">详情</el-button>
+                  <el-button v-if="isAdmin && /^model-train_[0-9a-f]{32}$/.test(model.id)" link type="danger" :disabled="deleting" @click="removeModel(model.id)">删除</el-button>
                 </td>
               </tr>
             </tbody>
@@ -75,7 +100,8 @@ const roles = {
   <el-drawer :model-value="!!detail" size="720px" @close="detail = null">
     <template #header>
       <div>
-        <h2 class="record-title">{{ detail?.id }}</h2>
+        <h2 class="record-title">{{ detail?.name || detail?.id }}</h2>
+        <p class="muted mono">{{ detail?.id }}</p>
         <p class="record-sub mono">模型记录 · {{ detail?.architecture }} · {{ display(detail?.version) }}</p>
       </div>
     </template>
@@ -87,6 +113,7 @@ const roles = {
 
       <dl class="fields">
         <div><dt>关联实验</dt><dd class="mono">{{ display(detail.experimentId) }}</dd></div>
+        <div><dt>训练数据集</dt><dd class="mono">{{ display(detail.datasetId) }}</dd></div>
         <div><dt>训练时间</dt><dd class="mono">{{ display(detail.trainedAt) }}</dd></div>
         <div><dt>最佳 Test Accuracy</dt><dd class="mono">{{ detail.accuracy == null ? '未记录' : detail.accuracy.toFixed(2) + '%' }} · E{{ display(detail.bestEpoch) }}</dd></div>
         <div><dt>权重角色</dt><dd>{{ roles[detail.weightType] || display(detail.weightType) }}</dd></div>

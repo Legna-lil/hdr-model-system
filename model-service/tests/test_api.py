@@ -42,7 +42,16 @@ class ApiTests(unittest.TestCase):
 
     def test_explicit_model_selection_and_unknown_model(self):
         from api.main import experiments
-        candidates = [info['modelId'] for info in experiments.catalog().values() if info.get('kind') == 'online']
+        from api.experiments import DELETED_MODEL_MARKER
+        candidates = []
+        for info in experiments.catalog().values():
+            if info.get('kind') != 'online':
+                continue
+            model_id = info['modelId']
+            if (info['directory'] / DELETED_MODEL_MARKER).exists():
+                self.assertEqual(self.client.get('/models/' + model_id + '/ready').status_code, 404)
+            else:
+                candidates.append(model_id)
         for model_id in ['lenet-mnist-001'] + candidates:
             ready = self.client.get('/models/' + model_id + '/ready')
             self.assertEqual(ready.status_code, 200, ready.text)

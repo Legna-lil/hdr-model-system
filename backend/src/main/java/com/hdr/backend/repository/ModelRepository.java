@@ -31,17 +31,30 @@ public class ModelRepository {
     }
 
     public String current(long userId) {
-        return jdbc.queryForObject("SELECT coalesce(m.version, ?) FROM sys_user u LEFT JOIN model m ON m.id=u.active_model_id WHERE u.id=?",
+        return jdbc.queryForObject("SELECT coalesce(m.version, ?) FROM sys_user u LEFT JOIN model m ON m.id=u.active_model_id AND m.deleted=0 WHERE u.id=?",
                 String.class, BUILTIN_MODEL_ID, userId);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void revoke(String version) {
+        jdbc.update("UPDATE model SET deleted=1, status='DELETED', weights_path=NULL, updated_at=CURRENT_TIMESTAMP WHERE version=?", version);
+        jdbc.update("UPDATE sys_user SET active_model_id=NULL, active_model_version=active_model_version+1, updated_at=CURRENT_TIMESTAMP "
+                + "WHERE active_model_id IN (SELECT id FROM model WHERE version=?)", version);
     }
 
     @org.springframework.transaction.annotation.Transactional
     public void select(long userId, com.hdr.backend.dto.ExperimentData.Model model) {
         ensureBuiltInModel();
-        if (!BUILTIN_MODEL_ID.equals(model.id())) jdbc.update("INSERT OR IGNORE INTO model(name,version,architecture,dataset_id,status,created_by) VALUES(?,?,?,'mnist','PUBLISHED',?)",
-                model.id(), model.id(), model.architecture(), model.ownerId());
+        if (!BUILTIN_MODEL_ID.equals(model.id())) {
+            if (model.datasetId() == null || model.datasetId().isBlank())
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型目录缺少数据集标识");
+            jdbc.update("INSERT INTO model(name,version,architecture,dataset_id,status,created_by) VALUES(?,?,?,?,'PUBLISHED',?) "
+                            + "ON CONFLICT(name,version) DO UPDATE SET dataset_id=excluded.dataset_id",
+                    model.id(), model.id(), model.architecture(), model.datasetId(), model.ownerId());
+        }
         long id = resolveModelId(model.id());
-        if (jdbc.update("UPDATE sys_user SET active_model_id=?, active_model_version=active_model_version+1 WHERE id=? AND deleted=0", id, userId) != 1)
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号已失效");
+        if (jdbc.update("UPDATE sys_user SET active_model_id=?, active_model_version=active_model_version+1 WHERE id=? AND deleted=0 "
+                + "AND EXISTS (SELECT 1 FROM model WHERE id=? AND deleted=0)", id, userId, id) != 1)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "账号或目标模型已失效");
     }
 }

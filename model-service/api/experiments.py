@@ -13,10 +13,17 @@ from mnist_lenet.training_config import config_values
 
 # Dataset comes from the existing ParquetMNIST training pipeline, not a guessed metric.
 EXPERIMENTS = {"lenet_mnist": {"dataset": "MNIST", "datasetId": "mnist", "modelId": "lenet-mnist-001"}}
+# Display names for existing models whose IDs are already used in selections and history.
+MODEL_DISPLAY_NAMES = {
+    "lenet-mnist-001": "lenet-mnist-001",
+    "model-train_c8c9a67979084880a6e8d8239818113c": "lenet-mnist-002",
+    "model-train_4b8f534603364a22a7d3c59e583b14a3": "lenet-emnist-v1",
+}
 WEIGHTS = (("best_model.pth", "state_dict", "best"),
            ("final_model.pth", "state_dict", "final"),
            ("checkpoints/best.pth", "training_checkpoint", "checkpoint_best"),
            ("checkpoints/last.pth", "training_checkpoint", "checkpoint_last"))
+DELETED_MODEL_MARKER = '.model-deleted'
 
 
 class ExperimentRepository:
@@ -145,10 +152,14 @@ class ExperimentRepository:
         models = []
         for experiment in self.list():
             directory = self.directory(experiment["id"])
+            if (directory / DELETED_MODEL_MARKER).exists():
+                continue
             weights = self.weight_info(directory, active_checkpoint)
-            models.append({"id": self.catalog()[experiment["id"]]["modelId"],
-                           "ownerId": experiment.get('ownerId'),
-                           "name": experiment["model"], "architecture": experiment["model"],
+            model_id = self.catalog()[experiment["id"]]["modelId"]
+            name = MODEL_DISPLAY_NAMES.get(model_id) or experiment["trainingConfig"].get("modelName") or experiment["model"]
+            models.append({"id": model_id,
+                           "ownerId": experiment.get('ownerId'), "datasetId": experiment["datasetId"],
+                           "name": name, "architecture": experiment["model"],
                            "version": None, "trainedAt": experiment['trainedAt'], "accuracy": experiment["bestAccuracy"],
                            "bestEpoch": experiment["bestEpoch"], "experimentId": experiment["id"],
                            "weightType": "state_dict", "metricSource": "history.json:test_acc",

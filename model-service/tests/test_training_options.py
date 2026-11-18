@@ -61,7 +61,7 @@ class TrainingOptionsTests(unittest.TestCase):
         self.assertEqual(cfg['model']['name'], 'lenet')
         self.assertEqual(cfg['data']['normalize_std'], 0.3881)
         self.assertEqual(validate_training_config(cfg), defaults)
-        for field, value in [('datasetId', 'emnist'), ('modelType', 'cnn'), ('epochs', 0),
+        for field, value in [('datasetId', 'emnist'), ('modelType', 'cnn'), ('modelName', '../invalid'), ('modelName', 'x' * 65), ('epochs', 0),
                              ('epochs', 1.5), ('batchSize', True), ('batchSize', 0),
                              ('learningRate', float('nan')), ('learningRate', 0),
                              ('optimizer', 'rmsprop'), ('scheduler', 'unknown'),

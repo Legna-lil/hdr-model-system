@@ -16,6 +16,11 @@ export function createHistoryLoader(fetcher, history, loading, error) {
   }
 }
 
+export function createModelNameLookup(models) {
+  const names = new Map((models ?? []).map(model => [model.id, model.name]))
+  return id => names.get(id) || id
+}
+
 export function formatHistoryTime(value) {
   if (!value) return '—'
   // SQLite CURRENT_TIMESTAMP is UTC; retain that meaning for existing rows.

@@ -1,0 +1,2 @@
+epoch,train_loss,train_acc,test_loss,test_acc,lr
+1,0.28942237254778547,91.085,0.06947317342162132,97.78,0.001

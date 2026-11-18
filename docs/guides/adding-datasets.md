@@ -1,6 +1,14 @@
 # 新增手写数字数据集指南
 
-本指南对应阶段 D0 的实际代码。目前只正式实现 **MNIST + LeNet**，网页已支持 CPU 单任务在线训练（本地数据、禁止自动下载）。EMNIST Digits 和下文的 `custom_digits` 均未接入、训练或验证；示例需要开发者准备真实数据并通过测试后再添加。本次没有下载新数据集。
+当前已注册 **MNIST** 和 **EMNIST MNIST（`emnist_mnist`）**，两者与 LeNet 兼容。网页在线训练使用本地文件。EMNIST Digits 是另一份子集，下面的 `custom_digits` 也是扩展示例。
+
+## 已接入的 EMNIST MNIST
+
+从 [NIST 官方页面](https://www.nist.gov/itl/products-and-services/emnist-dataset) 获取二进制包 `gzip.zip`，将 `emnist-mnist-{train,test}-{images-idx3-ubyte,labels-idx1-ubyte}.gz` 四个文件直接放在 `model-service/data/emnist_mnist/`。保留 `.gz`，重启 Python 后可在训练页查看选项。缺任何文件时显示不可用。
+
+`emnist.py` 校验 IDX 文件头、图像尺寸、样本数量、数据长度和标签范围。加载时转置原始图像，输出单通道 28×28 张量。归一化常量由 60,000 张本地训练图计算得到，均值约 0.17330445，标准差约 0.33172007。加载器返回官方 train/test 批次，目前仍沿用现有训练器对测试划分的使用方式。正式报告独立测试分数前，应先把选最佳轮次使用的验证集和最终测试集分开。
+
+训练产物的模型目录携带 `datasetId`，网页模型详情显示来源。激活时 Spring Boot 将该值写入 SQLite 的 `model.dataset_id`，旧内置 MNIST 模型仍按原记录解析。
 
 ## 1. 实际扩展入口
 
@@ -102,7 +110,7 @@ split_files 相对 cache_dir，由文件存在性计算 availability，不手填
 
 ## 4. 统一配置和原训练 CLI
 
-统一字段：datasetId、modelType、epochs、batchSize、learningRate、optimizer、scheduler、seed、可选 experimentName。空实验名校验时归为 None；默认值来自原 YAML。
+统一字段：datasetId、modelType、epochs、batchSize、learningRate、optimizer、scheduler、seed、可选 experimentName 与 modelName，分别用于任务和模型展示。空名称校验时归为 None；默认值来自原 YAML。
 
 当前输入政策：Epoch 1–1000、Batch Size 1–4096、LR 0.000001–1、seed 0–4294967295；整数拒绝布尔值和小数。实验名允许 1–64 位字母/数字/下划线/连字符，首位字母或数字。
 

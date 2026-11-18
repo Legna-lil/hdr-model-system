@@ -4,6 +4,7 @@ from pathlib import Path
 
 from .config import load_config
 from .data import TRAIN_FILE, TEST_FILE, _build_mnist_dataloaders
+from .emnist import MEAN, STD, SPLIT_FILES, build_emnist_dataloaders
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / "configs/default.yaml"
@@ -45,3 +46,14 @@ register_dataset(
      "preprocessing": {"colorMode": "L", "pixelRange": [0, 1], "foreground": "bright"},
      "supportedSplits": ["train", "test"]},
     _build_mnist_dataloaders, _data, {"train": TRAIN_FILE, "test": TEST_FILE})
+
+register_dataset(
+    {"datasetId": "emnist_mnist", "name": "EMNIST MNIST", "description": "NIST EMNIST 的 MNIST 子集，本地 IDX 文件",
+     "taskType": "digit_classification", "inputShape": [1, 28, 28], "numClasses": 10,
+     "classNames": [str(i) for i in range(10)], "datasetVersion": None,
+     "normalization": {"mean": [MEAN], "std": [STD]},
+     "preprocessing": {"colorMode": "L", "pixelRange": [0, 1], "foreground": "bright"},
+     "supportedSplits": ["train", "test"]},
+    build_emnist_dataloaders,
+    {**_data, "cache_dir": "./data/emnist_mnist", "normalize_mean": MEAN, "normalize_std": STD, "allow_download": False},
+    SPLIT_FILES)

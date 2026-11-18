@@ -19,12 +19,14 @@ import org.springframework.web.server.ResponseStatusException;
 public class ExperimentService {
     private final RestClient client;
     private final com.hdr.backend.repository.ModelRepository selections;
+    private final ModelDeletionService deletion;
 
     public ExperimentService(@Value("${model-service.base-url}") String baseUrl,
                              @Value("${model-service.connect-timeout-ms:2000}") int connectTimeout,
                              @Value("${model-service.read-timeout-ms:10000}") int readTimeout,
-                             com.hdr.backend.repository.ModelRepository selections) {
+                             com.hdr.backend.repository.ModelRepository selections, ModelDeletionService deletion) {
         this.selections = selections;
+        this.deletion = deletion;
         var http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofMillis(connectTimeout)).build();
         var factory = new JdkClientHttpRequestFactory(http);
@@ -62,10 +64,10 @@ public class ExperimentService {
     public List<Model> models(AuthUserInfo user) {
         String current = selections.current(user.id());
         return Arrays.stream(fetch("/models", Model[].class)).filter(model -> visible(model.ownerId(),user))
-            .map(m -> new Model(m.id(),m.name(),m.architecture(),m.version(),m.trainedAt(),m.accuracy(),m.bestEpoch(),m.experimentId(),m.weightType(),m.metricSource(),m.id().equals(current),m.weights(),m.ownerId())).toList();
+            .map(m -> new Model(m.id(),m.name(),m.architecture(),m.version(),m.trainedAt(),m.accuracy(),m.bestEpoch(),m.experimentId(),m.weightType(),m.metricSource(),m.id().equals(current),m.weights(),m.ownerId(),m.datasetId())).toList();
     }
 
-    public void selectModel(String id, AuthUserInfo user) {
+    public synchronized void selectModel(String id, AuthUserInfo user) {
         if (!id.matches("[A-Za-z0-9_-]{1,80}")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"模型标识不合法");
         Model model = models(user).stream().filter(m -> m.id().equals(id)).findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"模型不存在或无权使用"));
@@ -73,6 +75,11 @@ public class ExperimentService {
         if (!Boolean.TRUE.equals(readiness.get("ready")) || !id.equals(readiness.get("modelId")))
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"模型尚未就绪");
         selections.select(user.id(),model);
+    }
+
+    public synchronized void deleteModel(String id, AuthUserInfo user) {
+        if (!"ADMIN".equals(user.role())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅管理员可以删除模型");
+        deletion.delete(id);
     }
 
     public Task task(String id, AuthUserInfo user) {
