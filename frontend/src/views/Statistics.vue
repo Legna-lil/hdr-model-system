@@ -1,6 +1,6 @@
 <script setup>
-import { onMounted, ref } from 'vue'
-import { api, getRecognitionRecords, clearRecognitionRecords } from '../api'
+import { computed, onMounted, ref, watch } from 'vue'
+import { api, getRecognitionRecords, getRecognitionRecordFilters, clearRecognitionRecords } from '../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
@@ -10,7 +10,13 @@ import SourceMark from '../components/SourceMark.vue'
 import DataChart from '../components/DataChart.vue'
 import { createHistoryLoader, formatHistoryTime } from '../utils/recognition-history.js'
 
-const { data, loading, error, reload } = useRemote(api.statistics)
+const isAdmin = computed(() => auth.user.value?.role === 'ADMIN')
+const scope = ref(isAdmin.value ? 'all' : 'self')
+const scopeLabel = computed(() => (scope.value === 'all' ? '全部用户' : '当前账号'))
+const headerDesc = computed(() => `${scopeLabel.value}近7天（含今天，北京时间）的真实识别统计；下方历史列表包含全部日期。`)
+const { data, loading, error, reload } = useRemote(() => api.statistics(scope.value))
+watch(scope, reload)
+
 const digits = Array.from({ length: 10 }, (_, index) => String(index))
 const total = data => (data?.recognitionTrend || []).reduce((sum, value) => sum + value, 0)
 
@@ -18,6 +24,28 @@ const history = ref({ items: [], page: 1, size: 10, total: 0 })
 const historyLoading = ref(false)
 const historyError = ref('')
 const clearing = ref(false)
+const filters = ref({ model: '', clientType: '', success: '' })
+const filterModels = ref([])
+const filterLoading = ref(false)
+const filterError = ref('')
+const hasActiveFilters = computed(() => Boolean(filters.value.model || filters.value.clientType || (filters.value.success !== '' && filters.value.success != null)))
+
+const fetchRecords = (page, size) => getRecognitionRecords(page, size, filters.value)
+const loadHistory = createHistoryLoader(fetchRecords, history, historyLoading, historyError)
+
+async function loadFilterOptions() {
+  filterLoading.value = true
+  filterError.value = ''
+  try {
+    const options = await getRecognitionRecordFilters()
+    filterModels.value = options?.models || []
+  } catch (e) {
+    filterError.value = e.message
+  } finally {
+    filterLoading.value = false
+  }
+}
+
 async function clearHistory() {
   const token = auth.getToken()
   try {
@@ -29,23 +57,37 @@ async function clearHistory() {
   clearing.value = true
   try {
     await clearRecognitionRecords(token)
-    await Promise.all([loadHistory(1), reload()])
+    await Promise.all([loadHistory(1), reload(), loadFilterOptions()])
     ElMessage.success('已清除自己的识别历史')
   } catch (e) { ElMessage.error(e.message) }
   finally { clearing.value = false }
 }
-const loadHistory = createHistoryLoader(getRecognitionRecords, history, historyLoading, historyError)
+
 function changePage(page) {
   loadHistory(page)
 }
-async function refreshAll() { await Promise.all([reload(), loadHistory(1)]) }
-onMounted(loadHistory)
+
+function applyFilters() {
+  loadHistory(1)
+}
+
+function clearFilters() {
+  filters.value = { model: '', clientType: '', success: '' }
+  loadHistory(1)
+}
+
+async function refreshAll() { await Promise.all([reload(), loadHistory(1), loadFilterOptions()]) }
+onMounted(() => { loadFilterOptions(); loadHistory() })
 </script>
 
 <template>
-  <PageHeader title="统计分析" desc="当前账号近7天（含今天，北京时间）的真实识别统计；下方历史列表包含全部日期。">
+  <PageHeader title="统计分析" :desc="headerDesc">
     <template #actions>
       <span v-if="data" class="mono muted">近7天提交 {{ total(data) }} 次 · 成功 {{ data.successCount }} · 失败 {{ data.failureCount }}</span>
+      <el-radio-group v-if="isAdmin" v-model="scope" size="small">
+        <el-radio-button value="all">全部用户</el-radio-button>
+        <el-radio-button value="self">仅自己</el-radio-button>
+      </el-radio-group>
       <SourceMark kind="real" text="真实识别记录" />
       <el-button :loading="loading || historyLoading" :disabled="clearing" @click="refreshAll">刷新统计与历史</el-button>
     </template>
@@ -55,9 +97,10 @@ onMounted(loadHistory)
     <div class="notice">
       <span class="notice-mark" style="background: var(--warn)" />
       <div>
-        <b>统计口径：仅当前账号，近7个自然日</b>
+        <b>统计口径：{{ scopeLabel }}，近7个自然日</b>
         <p class="muted" style="margin-top: 2px">
           识别趋势按已保存的提交记录计数（含失败）；数字分布只统计成功结果，数字串按每一位计数；模型使用按成功提交计数。清除历史后统计同步更新。
+          <template v-if="scope === 'all'">全部用户范围包含已注销账号留下的匿名记录。</template>
         </p>
       </div>
     </div>
@@ -109,6 +152,21 @@ onMounted(loadHistory)
         <el-button type="danger" plain :loading="clearing" :disabled="loading || historyLoading || clearing || history.total === 0" @click="clearHistory">清除全部历史</el-button>
         <span class="panel-meta mono">仅当前账号 · 倒序</span>
       </div>
+      <div class="history-filters">
+        <el-select v-model="filters.model" clearable placeholder="全部模型" :loading="filterLoading" :disabled="!!filterError" @change="applyFilters">
+          <el-option v-for="model in filterModels" :key="model" :value="model" :label="model" />
+        </el-select>
+        <el-select v-model="filters.clientType" clearable placeholder="全部来源" @change="applyFilters">
+          <el-option label="网页" value="WEB" />
+          <el-option label="安卓" value="ANDROID" />
+        </el-select>
+        <el-select v-model="filters.success" clearable placeholder="全部状态" @change="applyFilters">
+          <el-option label="成功" :value="1" />
+          <el-option label="失败" :value="0" />
+        </el-select>
+        <el-button v-if="hasActiveFilters" link @click="clearFilters">清除筛选</el-button>
+        <span v-if="filterError" class="muted" role="alert">筛选选项加载失败：{{ filterError }}</span>
+      </div>
       <div v-if="historyError" class="notice" role="alert" style="margin-bottom: 14px">
         <span class="notice-mark" style="background: var(--danger)" />
         <div>
@@ -155,3 +213,17 @@ onMounted(loadHistory)
     </section>
   </div>
 </template>
+
+<style scoped>
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.history-filters .el-select {
+  width: 200px;
+}
+</style>

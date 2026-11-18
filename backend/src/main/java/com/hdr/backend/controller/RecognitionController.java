@@ -39,10 +39,27 @@ public class RecognitionController {
     @GetMapping("/records")
     public ApiResponse<?> records(@RequestParam(defaultValue = "1") int page,
                                   @RequestParam(defaultValue = "20") int size,
+                                  @RequestParam(required = false) String model,
+                                  @RequestParam(required = false) String clientType,
+                                  @RequestParam(required = false) Integer success,
                                   @RequestAttribute("authUser") AuthUserInfo user) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 必须 ≥ 1");
         if (size < 1 || size > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 必须为 1–100");
-        return new ApiResponse<>(200, "识别历史", false, records.findPage(user.id(), page, size));
+        if (model != null) {
+            model = model.trim();
+            if (model.isEmpty()) model = null;
+            else if (model.length() > 80) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "model 长度不能超过 80");
+        }
+        if (clientType != null && !clientType.equals("WEB") && !clientType.equals("ANDROID"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "clientType 必须为 WEB 或 ANDROID");
+        if (success != null && success != 0 && success != 1)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "success 必须为 0 或 1");
+        return new ApiResponse<>(200, "识别历史", false, records.findPage(user.id(), page, size, model, clientType, success));
+    }
+
+    @GetMapping("/record-filters")
+    public ApiResponse<?> recordFilters(@RequestAttribute("authUser") AuthUserInfo user) {
+        return new ApiResponse<>(200, "识别记录筛选选项", false, records.findFilters(user.id()));
     }
 
     @DeleteMapping("/records")

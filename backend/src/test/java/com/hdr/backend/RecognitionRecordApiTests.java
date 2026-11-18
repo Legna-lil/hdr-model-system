@@ -120,4 +120,64 @@ class RecognitionRecordApiTests extends AuthenticatedApiTest {
         assertThat(page.statusCode()).isEqualTo(200);
         assertThat((Double) JsonPath.read(page.body(), "$.data.items[0].confidence")).isEqualTo(1.0);
     }
+
+    @Test
+    void recordFiltersEndpointRequiresAuthAndListsOnlyOwnModels() throws Exception {
+        assertThat(get("/api/recognition/record-filters", null).statusCode()).isEqualTo(401);
+        long uid = auth.authenticate("Bearer " + token).id();
+        long builtin = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);
+        jdbc.update("INSERT OR IGNORE INTO model(name,version,architecture,dataset_id) VALUES('filter-a','filter-a','lenet','mnist')");
+        long midA = jdbc.queryForObject("SELECT id FROM model WHERE version='filter-a'", Long.class);
+        var other = auth.register(new RegisterRequest("filters_" + System.nanoTime(), "fixture-password", null));
+        records.insert(uid, midA, "WEB", 1, 0.9, "[]", 1, 1, null);
+        records.insert(uid, midA, "WEB", 2, 0.8, "[]", 1, 1, null);
+        records.insert(uid, builtin, "WEB", 3, 0.7, "[]", 1, 1, null);
+        records.insert(other.id(), builtin, "WEB", 4, 0.6, "[]", 1, 1, null);
+
+        var response = get("/api/recognition/record-filters", token);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat((java.util.List<String>) JsonPath.read(response.body(), "$.data.models"))
+                .containsExactly("filter-a", ModelRepository.BUILTIN_MODEL_ID);
+    }
+
+    @Test
+    void recordsEndpointFiltersByModelClientTypeAndSuccess() throws Exception {
+        long uid = auth.authenticate("Bearer " + token).id();
+        long builtin = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);
+        jdbc.update("INSERT OR IGNORE INTO model(name,version,architecture,dataset_id) VALUES('filter-b','filter-b','lenet','mnist')");
+        long midB = jdbc.queryForObject("SELECT id FROM model WHERE version='filter-b'", Long.class);
+        var other = auth.register(new RegisterRequest("filterb_" + System.nanoTime(), "fixture-password", null));
+        records.insert(uid, builtin, "WEB", 1, 0.9, "[]", 1, 1, null);
+        records.insert(uid, builtin, "ANDROID", null, null, null, 1, 0, "503");
+        records.insert(uid, midB, "WEB", 2, 0.8, "[]", 1, 1, null);
+        records.insert(other.id(), builtin, "WEB", 3, 0.7, "[]", 1, 1, null);
+
+        var byModel = get("/api/recognition/records?page=1&size=10&model=" + ModelRepository.BUILTIN_MODEL_ID, token);
+        assertThat(byModel.statusCode()).isEqualTo(200);
+        assertThat((Integer) JsonPath.read(byModel.body(), "$.data.total")).isEqualTo(2);
+        assertThat((Integer) JsonPath.read(byModel.body(), "$.data.items.length()")).isEqualTo(2);
+
+        var byClient = get("/api/recognition/records?page=1&size=10&clientType=ANDROID", token);
+        assertThat((Integer) JsonPath.read(byClient.body(), "$.data.total")).isEqualTo(1);
+        assertThat((Integer) JsonPath.read(byClient.body(), "$.data.items[0].success")).isEqualTo(0);
+
+        var bySuccess = get("/api/recognition/records?page=1&size=10&success=0", token);
+        assertThat((Integer) JsonPath.read(bySuccess.body(), "$.data.total")).isEqualTo(1);
+
+        var combined = get("/api/recognition/records?page=1&size=10&model=" + ModelRepository.BUILTIN_MODEL_ID + "&success=1", token);
+        assertThat((Integer) JsonPath.read(combined.body(), "$.data.total")).isEqualTo(1);
+        assertThat((Integer) JsonPath.read(combined.body(), "$.data.items[0].predictedDigit")).isEqualTo(1);
+
+        var none = get("/api/recognition/records?page=1&size=10&model=nope", token);
+        assertThat(none.statusCode()).isEqualTo(200);
+        assertThat((Integer) JsonPath.read(none.body(), "$.data.total")).isEqualTo(0);
+        assertThat((Integer) JsonPath.read(none.body(), "$.data.items.length()")).isEqualTo(0);
+    }
+
+    @Test
+    void recordsEndpointRejectsInvalidFilters() throws Exception {
+        assertThat(get("/api/recognition/records?page=1&size=20&clientType=MOBILE", token).statusCode()).isEqualTo(400);
+        assertThat(get("/api/recognition/records?page=1&size=20&success=2", token).statusCode()).isEqualTo(400);
+        assertThat(get("/api/recognition/records?page=1&size=20&model=" + "x".repeat(81), token).statusCode()).isEqualTo(400);
+    }
 }

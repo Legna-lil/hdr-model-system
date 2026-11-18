@@ -11,4 +11,6 @@ public final class RecognitionData {
                                     String clientType, String createdAt, String predictedText) {}
 
     public record RecognitionRecordPage(List<RecognitionRecord> items, int page, int size, long total) {}
+
+    public record RecordFilters(List<String> models) {}
 }

@@ -2,11 +2,13 @@ package com.hdr.backend.repository;
 
 import com.hdr.backend.dto.RecognitionData.RecognitionRecord;
 import com.hdr.backend.dto.RecognitionData.RecognitionRecordPage;
+import com.hdr.backend.dto.RecognitionData.RecordFilters;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 
 @Repository
@@ -26,10 +28,23 @@ public class RecognitionRecordRepository {
     }
 
     public RecognitionRecordPage findPage(long userId, int page, int size) {
+        return findPage(userId, page, size, null, null, null);
+    }
+
+    public RecognitionRecordPage findPage(long userId, int page, int size, String model, String clientType, Integer success) {
+        var where = new StringBuilder("r.user_id = ?");
+        var params = new ArrayList<Object>();
+        params.add(userId);
+        if (model != null) { where.append(" AND m.version = ?"); params.add(model); }
+        if (clientType != null) { where.append(" AND r.client_type = ?"); params.add(clientType); }
+        if (success != null) { where.append(" AND r.success = ?"); params.add(success); }
+        var queryArgs = new ArrayList<Object>(params);
+        queryArgs.add(size);
+        queryArgs.add((page - 1L) * size);
         List<RecognitionRecord> items = jdbc.query(
                 "SELECT r.id, coalesce(r.predicted_text, cast(r.predicted_digit as text)) AS predicted_text, r.predicted_digit, r.confidence, r.probabilities, m.version, r.success, r.error_code, r.latency_ms, r.client_type, r.created_at "
                         + "FROM recognition_record r JOIN model m ON m.id = r.model_id "
-                        + "WHERE r.user_id = ? ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?",
+                        + "WHERE " + where + " ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?",
                 (rs, rowNum) -> new RecognitionRecord(
                         rs.getLong("id"),
                         nullableInt(rs, "predicted_digit"),
@@ -41,9 +56,19 @@ public class RecognitionRecordRepository {
                         rs.getLong("latency_ms"),
                         rs.getString("client_type"),
                         rs.getString("created_at"), rs.getString("predicted_text")),
-                userId, size, (page - 1L) * size);
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id = ?", Long.class, userId);
+                queryArgs.toArray());
+        Long total = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM recognition_record r JOIN model m ON m.id = r.model_id WHERE " + where,
+                Long.class, params.toArray());
         return new RecognitionRecordPage(items, page, size, total == null ? 0L : total);
+    }
+
+    public RecordFilters findFilters(long userId) {
+        List<String> models = jdbc.queryForList(
+                "SELECT m.version FROM recognition_record r JOIN model m ON m.id = r.model_id "
+                        + "WHERE r.user_id = ? GROUP BY m.version ORDER BY COUNT(*) DESC, m.version",
+                String.class, userId);
+        return new RecordFilters(models);
     }
 
     public void insertSequence(long userId, long modelId, String clientType, String text, String details, Double confidence, long latency, int success, String errorCode) {

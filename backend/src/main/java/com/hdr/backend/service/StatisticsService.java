@@ -15,28 +15,31 @@ public class StatisticsService {
     public StatisticsService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
 
     @Transactional(readOnly=true)
-    public Summary summary(long userId) {
+    public Summary summary(long userId, boolean allUsers) {
         ZoneId zone=ZoneId.of("Asia/Shanghai");
         LocalDate today=LocalDate.now(zone), first=today.minusDays(6);
         var format=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         String from=first.atStartOfDay(zone).withZoneSameInstant(ZoneOffset.UTC).format(format);
         String until=today.plusDays(1).atStartOfDay(zone).withZoneSameInstant(ZoneOffset.UTC).format(format);
-        String where=" WHERE r.user_id=? AND r.created_at>=? AND r.created_at<? ";
+        String where=allUsers
+            ?" WHERE r.created_at>=? AND r.created_at<? "
+            :" WHERE r.user_id=? AND r.created_at>=? AND r.created_at<? ";
+        Object[] params=allUsers?new Object[]{from,until}:new Object[]{userId,from,until};
         var days=new LinkedHashMap<String,Long>();
         for (int i=0;i<7;i++) days.put(first.plusDays(i).toString(),0L);
         jdbc.query("SELECT date(r.created_at,'+8 hours') AS day, count(*) AS n FROM recognition_record r"+where+" GROUP BY day",
-            rs -> { days.put(rs.getString("day"),rs.getLong("n")); },userId,from,until);
+            rs -> { days.put(rs.getString("day"),rs.getLong("n")); },params);
         List<Long> digits=new ArrayList<>(Collections.nCopies(10,0L));
         jdbc.query("WITH positions(n) AS (VALUES(1),(2),(3),(4),(5),(6),(7),(8)) "
             +"SELECT substr(coalesce(r.predicted_text,cast(r.predicted_digit AS TEXT)),p.n,1) AS digit,count(*) AS n "
             +"FROM recognition_record r CROSS JOIN positions p"+where
             +"AND r.success=1 AND substr(coalesce(r.predicted_text,cast(r.predicted_digit AS TEXT)),p.n,1) BETWEEN '0' AND '9' GROUP BY digit",
-            rs -> { digits.set(Integer.parseInt(rs.getString("digit")),rs.getLong("n")); },userId,from,until);
+            rs -> { digits.set(Integer.parseInt(rs.getString("digit")),rs.getLong("n")); },params);
         var names=new ArrayList<String>(); var usage=new ArrayList<Long>();
         jdbc.query("SELECT m.version,count(*) AS n FROM recognition_record r JOIN model m ON m.id=r.model_id"+where
             +"AND r.success=1 GROUP BY m.id,m.version ORDER BY n DESC,m.version,m.id",
-            rs -> { names.add(rs.getString("version")); usage.add(rs.getLong("n")); },userId,from,until);
-        Long successes=jdbc.queryForObject("SELECT count(*) FROM recognition_record r"+where+"AND r.success=1",Long.class,userId,from,until);
+            rs -> { names.add(rs.getString("version")); usage.add(rs.getLong("n")); },params);
+        Long successes=jdbc.queryForObject("SELECT count(*) FROM recognition_record r"+where+"AND r.success=1",Long.class,params);
         long success=successes==null?0:successes;
         long total=days.values().stream().mapToLong(Long::longValue).sum();
         return new Summary(new ArrayList<>(days.keySet()),new ArrayList<>(days.values()),digits,names,usage,success,total-success);

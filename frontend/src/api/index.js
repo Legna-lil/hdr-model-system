@@ -13,7 +13,7 @@ http.interceptors.response.use(response => { if (response.data.code !== 200) ret
   message.status = error.response?.status
   return Promise.reject(message)
 })
-export const api = { health:()=>http.get('/health'), dashboard:()=>http.get('/dashboard/summary', { timeout: 25000 }), models:()=>http.get('/models'), tasks:()=>http.get('/training/tasks'), task:id=>http.get('/training/tasks/'+encodeURIComponent(id)), users:search=>http.get('/users',{params:{search}}), statistics:()=>http.get('/statistics/summary'), register:data=>http.post('/auth/register', data), login:data=>http.post('/auth/login', data) }
+export const api = { health:()=>http.get('/health'), dashboard:()=>http.get('/dashboard/summary', { timeout: 25000 }), models:()=>http.get('/models'), tasks:()=>http.get('/training/tasks'), task:id=>http.get('/training/tasks/'+encodeURIComponent(id)), users:search=>http.get('/users',{params:{search}}), statistics:scope=>http.get('/statistics/summary', { params: { scope } }), register:data=>http.post('/auth/register', data), login:data=>http.post('/auth/login', data) }
 
 export function predictDigit(file, signal, sequence = false) {
   const form = new FormData()
@@ -23,7 +23,14 @@ export function predictDigit(file, signal, sequence = false) {
 
 export const getTrainingOptions = () => http.get('/training/options')
 export const getCurrentUser = () => http.get('/auth/me')
-export const getRecognitionRecords = (page, size) => http.get('/recognition/records', { params: { page, size } })
+export const getRecognitionRecords = (page, size, filters = {}) => {
+  const params = { page, size }
+  if (filters.model) params.model = filters.model
+  if (filters.clientType) params.clientType = filters.clientType
+  if (filters.success !== '' && filters.success != null) params.success = filters.success
+  return http.get('/recognition/records', { params })
+}
+export const getRecognitionRecordFilters = () => http.get('/recognition/record-filters')
 export const clearRecognitionRecords = token => http.delete('/recognition/records', { headers: { Authorization: `Bearer ${token}` } })
 export const changePassword = data => http.post('/auth/password', data)
 export const deactivateAccount = (data, token) => http.post('/auth/deactivate', data, { headers: { Authorization: `Bearer ${token}` } })

@@ -107,3 +107,32 @@
 - 删除针对执行时已存在的记录，仍在推理中的请求可能随后写入新历史；清除并不停止识别或禁止后续保存。删除不可撤销，不提供回收站。
 
 2026-11-17 的真实统计与图表标签调整记录已归并至 [11月17日开发记录](2026-11-17-number-sequence.md)，原日期、技术细节和测试结果完整保留。
+
+## 9. 2026-11-18：统计分析范围切换与识别历史筛选
+
+### 任务目标
+
+在统计页为管理员增加统计范围切换（全部用户 / 仅自己），普通用户固定只看自己且不显示切换入口；不做按单个用户下钻。识别历史列表增加“模型 / 来源 / 成功失败”三个筛选维度，支持单独查看某个模型的记录。筛选只作用于历史列表，不联动顶部图表；清除全部历史仍清除当前账号全部记录。
+
+### 修改内容
+
+- `StatisticsService.summary` 改为 `summary(long userId, boolean allUsers)`，按范围动态拼接 `user_id` 条件；`scope=all` 聚合全库记录，包含已注销账号的 `user_id IS NULL` 匿名记录，其余统计口径不变。
+- `ManagementController` 的 `GET /api/statistics/summary` 新增可选 `scope`（`self` 默认 / `all`），非法值 400，`all` 仅 ADMIN 可用否则 403。
+- `RecognitionController` 的 `GET /api/recognition/records` 新增可选 `model`、`clientType`、`success` 参数及对应校验；新增 `GET /api/recognition/record-filters` 返回当前账号出现过的去重模型标识。
+- `RecognitionRecordRepository` 新增带筛选的 `findPage(...)`（列表与 total 共用动态 WHERE，全部参数化）和 `findFilters(...)`，保留原 3 参方法委托给新方法。
+- `RecognitionData` 新增 `RecordFilters(List<String> models)`。
+- 前端 `api/index.js`：`api.statistics(scope)` 携带 scope；`getRecognitionRecords(page,size,filters)` 仅合并非空筛选值；新增 `getRecognitionRecordFilters()`。
+- `Statistics.vue`：管理员显示“全部用户 / 仅自己”单选并随 scope 刷新统计，标题与口径提示动态化；历史面板增加模型/来源/状态三个可清空筛选器与“清除筛选”，变化即回到第 1 页；筛选选项加载失败仅提示并禁用模型下拉。
+- `docs/database-and-api-design.md` 同步接口、参数与校验规则。
+
+### 实际测试及结果
+
+- 后端全量 Maven 测试 53 项通过（0 失败 / 0 错误 / 0 跳过）。新增覆盖：管理员 `scope=all` 汇总他人与匿名记录、`scope=self` 只算自己、普通用户 `scope=all` 403、非法 scope 400；历史按 model/clientType/success 单独及组合筛选、非法参数 400、无匹配空列表、筛选下分页与倒序；record-filters 匿名 401、仅当前账号去重模型与排序。
+- 前端 Node 测试 13 项通过；`npm run build` 成功（仍提示部分产物超过 500 kB）。
+- 浏览器人工冒烟未执行；本次未启动常驻前后端服务，也未操作开发账号库（后端测试使用 target 下测试库）。
+
+### 遗留限制
+
+- 顶部统计图表与历史筛选按本次决策不联动；普通用户暂无全站汇总，管理员历史列表仍仅显示自己记录。
+- 筛选交互（清空、空结果、管理员范围切换的视觉表现）未做浏览器人工验收。
+- 未执行 commit / push，按仓库约定需另行获得提交授权。

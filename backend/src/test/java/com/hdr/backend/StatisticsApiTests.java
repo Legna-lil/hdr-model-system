@@ -13,8 +13,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties="app.db.path=target/statistics-tests.db")
 class StatisticsApiTests extends AuthenticatedApiTest {
     @Value("${local.server.port}") int port;
-    private HttpResponse<String> summary(String bearer) throws Exception {
-        var builder=HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/statistics/summary"));
+    private HttpResponse<String> summary(String bearer) throws Exception { return summary(bearer, ""); }
+    private HttpResponse<String> summary(String bearer, String query) throws Exception {
+        var builder=HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/statistics/summary"+(query.isEmpty()?"":("?"+query))));
         if (bearer!=null) builder.header("Authorization","Bearer "+bearer);
         return HttpClient.newHttpClient().send(builder.build(),HttpResponse.BodyHandlers.ofString());
     }
@@ -53,5 +54,36 @@ class StatisticsApiTests extends AuthenticatedApiTest {
         assertThat(HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
         assertThat((java.util.List<Integer>)JsonPath.read(summary(token).body(),"$.data.digitDistribution")).containsOnly(0);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM recognition_record WHERE user_id=?",Integer.class,other.id())).isEqualTo(1);
+    }
+
+    @Test void allScopeIsAdminOnlyAndAggregatesAllUsers() throws Exception {
+        long uid=auth.authenticate("Bearer "+token).id();
+        var other=auth.register(new com.hdr.backend.dto.AuthData.RegisterRequest("scope_"+System.nanoTime(),"fixture-password",null));
+        String otherToken=auth.login(new com.hdr.backend.dto.AuthData.LoginRequest(other.username(),"fixture-password")).token();
+        jdbc.update("INSERT OR IGNORE INTO model(name,version,architecture,dataset_id) VALUES('scope-fixture','scope-fixture','lenet','mnist')");
+        long mid=jdbc.queryForObject("SELECT id FROM model WHERE version='scope-fixture'",Long.class);
+        var day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var start=day.minusDays(6).atStartOfDay(ZoneId.of("Asia/Shanghai")).withZoneSameInstant(ZoneOffset.UTC);
+        var format=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        String sql="INSERT INTO recognition_record(user_id,model_id,client_type,predicted_digit,predicted_text,success,latency_ms,created_at) VALUES(?,?,'WEB',?,?,?,1,?)";
+        jdbc.update(sql,uid,mid,3,null,1,start.format(format));
+        jdbc.update(sql,other.id(),mid,7,null,1,start.format(format));
+        jdbc.update(sql,null,mid,null,"12",1,start.format(format));
+
+        var all=summary(token,"scope=all");
+        assertThat(all.statusCode()).isEqualTo(200);
+        assertThat((java.util.List<Integer>)JsonPath.read(all.body(),"$.data.recognitionTrend")).containsExactly(3,0,0,0,0,0,0);
+        assertThat((java.util.List<Integer>)JsonPath.read(all.body(),"$.data.digitDistribution")).containsExactly(0,1,1,1,0,0,0,1,0,0);
+        assertThat((Integer)JsonPath.read(all.body(),"$.data.successCount")).isEqualTo(3);
+        assertThat((java.util.List<Integer>)JsonPath.read(all.body(),"$.data.modelUsage")).containsExactly(3);
+
+        var self=summary(token,"scope=self");
+        assertThat(self.statusCode()).isEqualTo(200);
+        assertThat((java.util.List<Integer>)JsonPath.read(self.body(),"$.data.recognitionTrend")).containsExactly(1,0,0,0,0,0,0);
+        assertThat((java.util.List<Integer>)JsonPath.read(self.body(),"$.data.digitDistribution")).containsExactly(0,0,0,1,0,0,0,0,0,0);
+        assertThat((Integer)JsonPath.read(self.body(),"$.data.successCount")).isEqualTo(1);
+
+        assertThat(summary(otherToken,"scope=all").statusCode()).isEqualTo(403);
+        assertThat(summary(token,"scope=everyone").statusCode()).isEqualTo(400);
     }
 }

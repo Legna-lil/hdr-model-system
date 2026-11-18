@@ -4,6 +4,7 @@ import com.hdr.backend.dto.AuthData.AuthUserInfo;
 import com.hdr.backend.repository.UserRepository;
 import com.hdr.backend.service.StatisticsService;
 import com.hdr.backend.service.ExperimentService;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.Map;
@@ -22,5 +23,10 @@ public class ManagementController {
  @GetMapping("/training/options") public ApiResponse<?> trainingOptions() { return new ApiResponse<>(200,"真实训练配置选项",false,experiments.trainingOptions()); }
  @GetMapping("/training/tasks/{id}") public ApiResponse<?> task(@PathVariable String id,@RequestAttribute("authUser") AuthUserInfo user) { return real(experiments.task(id,user)); }
  @GetMapping("/users") public ApiResponse<?> users(@RequestParam(defaultValue="") String search) { if(search.length()>50) throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"搜索内容不能超过 50 字符"); return new ApiResponse<>(200,"真实用户数据",false,users.findAll(search.trim())); }
- @GetMapping("/statistics/summary") public ApiResponse<?> statistics(@RequestAttribute("authUser") AuthUserInfo user) { return new ApiResponse<>(200,"当前账号真实识别统计",false,statistics.summary(user.id())); }
+ @GetMapping("/statistics/summary") public ApiResponse<?> statistics(@RequestAttribute("authUser") AuthUserInfo user,@RequestParam(defaultValue="self") String scope) {
+  if(!scope.equals("self")&&!scope.equals("all")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"scope 必须为 self 或 all");
+  boolean all=scope.equals("all");
+  if(all&&!"ADMIN".equals(user.role())) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"仅管理员可查看全量统计");
+  return new ApiResponse<>(200,all?"全部用户真实识别统计":"当前账号真实识别统计",false,statistics.summary(user.id(),all));
+ }
 }

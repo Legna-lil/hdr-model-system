@@ -163,9 +163,10 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `GET /api/auth/me` | 校验 JWT 后返回当前数据库中的用户身份 | sys_user | false |
 | `POST /api/auth/password` | 已登录用户验证原密码并修改自己的密码 | sys_user | false |
 | `POST /api/auth/deactivate` | 当前用户验证密码后自助注销 | sys_user实体删除 | false |
-| `GET /api/statistics/summary` | 当前账号近7天识别统计（北京时间） | SQLite recognition_record | false |
+| `GET /api/statistics/summary` | 近7天识别统计，scope=self 当前账号 / scope=all 仅管理员全量（北京时间） | SQLite recognition_record | false |
 | `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
-| `GET /api/recognition/records` | 当前用户识别历史，分页 | recognition_record | false |
+| `GET /api/recognition/records` | 当前用户识别历史，分页，可按 model/clientType/success 筛选 | recognition_record | false |
+| `GET /api/recognition/record-filters` | 当前用户识别记录中出现过的去重模型标识 | recognition_record | false |
 
 模型服务（FastAPI，仅 Spring Boot 内部调用，127.0.0.1:8000）：
 
@@ -196,7 +197,8 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - 预测时 modelId 由 Java 从当前账号选择中读取，Python 只执行本次指定模型，不修改全局默认模型；结果 modelId 必须一致，历史使用本次模型记录。切换不会重新训练、覆盖权重或改变其他账号选择。
 - 识别来源请求头 `X-Client-Type` 接受 `WEB` / `ANDROID`，缺省 `WEB`，其他值 400；该字段仅用于来源展示，不作为权限依据。Android 上传 PNG 时发送 `ANDROID`。
 - 识别成功响应新增 `data.historySaved`：`true` 表示历史已落库，`false` 表示识别成功但历史未保存；PC 与 Android 保留结果并显示保存失败提示。写入异常记录 WARN 日志；推理失败时保留原错误响应，历史写入失败另记日志，不改写成识别成功。未增加自动重试或持久化队列，不保证数据库故障期间的历史能够补写。
-- `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。
+- `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。可选筛选 `model`（匹配“模型”列显示的 `model.version`，去空格、长度 ≤ 80，否则 400）、`clientType`（仅 `WEB`/`ANDROID`，否则 400）、`success`（仅 `0`/`1`，否则 400），三者 AND 组合；无匹配返回空列表且 `total=0`。
+- `GET /api/recognition/record-filters`：需登录，仅返回当前账号识别记录中出现过的去重模型标识，按使用次数降序、标识升序；只读 SQLite，不依赖 Python 服务。
 - `DELETE /api/recognition/records`：需登录，仅按服务端当前身份删除该账号全部识别历史（含成功、失败和各客户端来源）；不接受客户端指定目标用户，管理员同样只能清除自己。成功 200 / demo=false，data 为删除条数；空历史重复清除仍成功，未登录 401。不删除账号、模型或其他用户记录。PC 与 Android 都需确认弹窗后提交。删除语句之后新产生的识别记录不受影响。
 - 分页偏移使用 64 位运算，超出记录范围返回空列表；`createdAt` 沿用 SQLite 的 UTC 字符串（`YYYY-MM-DD HH:mm:ss`），PC 明确转为北京时间显示。既有记录不迁移，不把旧 UTC 时间改存为本地时间。
 - 全局异常：400 请求参数不合法、404 不存在、413 文件超限、415 媒体类型错误、502/503/504 Python 服务响应异常/不可用/超时、500 兜底。
@@ -218,4 +220,4 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 
 数字串置信度升级：已有成功数字串且confidence为空时，启动迁移按有效逐位详情回填均值；详情损坏、不完整或数值非法时保留空值。单数字记录与失败记录保持原语义。
 
-识别统计（2026-11-17）：`GET /api/statistics/summary` 需登录，按服务端当前账号过滤，管理员也只统计自己；不依赖 Python。统计窗口为北京时间今天及之前6天，返回dates（完整年月日）、recognitionTrend（每天已保存提交数，含失败）、digitDistribution（0–9成功结果逐位计数，数字串00127贡献两个0、一个1、一个2、一个7）、modelNames/modelUsage（模型标识与成功提交数）、successCount/failureCount。趋势和模型使用都按一次提交计一次。缺失日期补0，无数据返回真实零值/空模型列表，查询失败不回退演示值。清除历史后重新计算；已删除记录不在统计中。下方历史列表仍包含所有日期。
+识别统计（2026-11-18 更新）：`GET /api/statistics/summary` 需登录，可选 `scope=self`（默认）或 `scope=all`；`scope=all` 仅 ADMIN 可用，普通用户返回 403，非法值返回 400。`scope=self` 按服务端当前账号过滤；`scope=all` 聚合全库 `recognition_record`，包含已注销账号留下的 `user_id IS NULL` 匿名记录。不依赖 Python。统计窗口为北京时间今天及之前6天，返回dates（完整年月日）、recognitionTrend（每天已保存提交数，含失败）、digitDistribution（0–9成功结果逐位计数，数字串00127贡献两个0、一个1、一个2、一个7）、modelNames/modelUsage（模型标识与成功提交数）、successCount/failureCount。趋势和模型使用都按一次提交计一次。缺失日期补0，无数据返回真实零值/空模型列表，查询失败不回退演示值。清除历史后重新计算；已清除记录不再计入，已注销账号匿名化的记录仅在 `scope=all` 中保留。下方历史列表仍包含所有日期。
