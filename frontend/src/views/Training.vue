@@ -35,7 +35,7 @@ const rules = computed(() => Object.fromEntries(
 ))
 watch(data, options => {
   if (options) {
-    Object.assign(params, options.defaults)
+    Object.assign(params, options.defaults, { experimentName: '' })
     form.value?.clearValidate()
   }
 })

@@ -57,5 +57,37 @@ class RealModelTests(unittest.TestCase):
             self.assertTrue(all(0 <= p <= 1 for p in result["probabilities"]))
             self.assertEqual(result["confidence"], max(result["probabilities"]))
 
+
+class SmallCnnTests(unittest.TestCase):
+    def test_training_output_and_saved_weights_work_in_predictor(self):
+        import tempfile
+        import yaml
+        from mnist_lenet.models import build_model
+        from mnist_lenet.training_config import training_options, to_yaml_config
+
+        cfg = to_yaml_config({**training_options()['defaults'], 'modelType': 'small_cnn'})
+        model = build_model(cfg['model']['name'], num_classes=10, dropout=cfg['model']['dropout'])
+        logits = model(torch.ones(2, 1, 28, 28))
+        self.assertEqual(tuple(logits.shape), (2, 10))
+        loss = torch.nn.functional.cross_entropy(logits, torch.tensor([0, 9]))
+        self.assertTrue(torch.isfinite(loss).item())
+        loss.backward()
+
+        image = Image.new('L', (28, 28), 255)
+        ImageDraw.Draw(image).line((14, 5, 14, 23), fill=0, width=2)
+        tensor = preprocess_image(image, cfg['data']['normalize_mean'], cfg['data']['normalize_std'])
+        model.eval()
+        with torch.inference_mode():
+            expected = model(tensor).softmax(dim=1)[0]
+        with tempfile.TemporaryDirectory(dir=ROOT / '.runtime/tmp') as directory:
+            config = Path(directory) / 'config.yaml'
+            weights = Path(directory) / 'best_model.pth'
+            config.write_text(yaml.safe_dump(cfg), encoding='utf-8')
+            torch.save(model.state_dict(), weights)
+            result = Predictor(config, weights).predict(image)
+
+        torch.testing.assert_close(torch.tensor(result['probabilities']), expected)
+        self.assertEqual(result['prediction'], int(expected.argmax()))
+
 if __name__ == "__main__":
     unittest.main()

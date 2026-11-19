@@ -53,6 +53,31 @@ class TrainingOptionsTests(unittest.TestCase):
                 self.assertTrue(result['reasons'])
         self.assertIn('权重', check_compatibility(dataset, model)['inferenceNote'])
 
+    def test_small_cnn_is_offered_for_available_digit_datasets(self):
+        from mnist_lenet.training_config import to_yaml_config
+
+        with TestClient(app) as client:
+            response = client.get('/training/options')
+            self.assertEqual(response.status_code, 200)
+            options = response.json()
+        model = next((model for model in options['modelTypes'] if model['modelType'] == 'small_cnn'), None)
+        self.assertIsNotNone(model)
+        self.assertEqual(model['availability'], 'available')
+        datasets = {dataset['datasetId']: dataset for dataset in options['datasets']}
+        pairs = {pair['datasetId']: pair['compatible'] for pair in options['compatibility']
+                 if pair['modelType'] == 'small_cnn'}
+        self.assertTrue(pairs['mnist'])
+        self.assertEqual(pairs['emnist_mnist'], datasets['emnist_mnist']['availability'] == 'available')
+        for dataset_id in ('mnist', 'emnist_mnist'):
+            if pairs[dataset_id]:
+                cfg = to_yaml_config({**options['defaults'], 'datasetId': dataset_id,
+                                      'modelType': 'small_cnn', 'modelName': 'small-cnn-v1'})
+                self.assertEqual(cfg['model']['name'], 'small_cnn')
+                self.assertEqual(cfg['model']['num_classes'], 10)
+                self.assertEqual(cfg['model']['display_name'], 'small-cnn-v1')
+                self.assertEqual(cfg['data']['dataset_id'], dataset_id)
+                self.assertEqual([cfg['data']['normalize_mean']], datasets[dataset_id]['normalization']['mean'])
+
     def test_unified_config_round_trip_and_invalid_values(self):
         from mnist_lenet.training_config import training_options, to_yaml_config, validate_training_config
         defaults = training_options()['defaults']

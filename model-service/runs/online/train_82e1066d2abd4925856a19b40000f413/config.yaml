@@ -1,0 +1,26 @@
+data:
+  allow_download: false
+  batch_size: 64
+  cache_dir: D:\excellent_engineer\hdr-model-system\model-service\data\emnist_mnist
+  dataset_id: emnist_mnist
+  normalize_mean: 0.1733044530312125
+  normalize_std: 0.33172007440425666
+  num_workers: 0
+  test_batch_size: 256
+device: cpu
+experiment:
+  name: train_82e1066d2abd4925856a19b40000f413
+  output_dir: D:\excellent_engineer\hdr-model-system\model-service\runs\online
+  seed: 42
+model:
+  display_name: small-cnn-emnist-v1
+  dropout: 0.3
+  name: small_cnn
+  num_classes: 10
+training:
+  epochs: 20
+  lr: 0.001
+  optimizer: adam
+  scheduler:
+    type: none
+  weight_decay: 0.0

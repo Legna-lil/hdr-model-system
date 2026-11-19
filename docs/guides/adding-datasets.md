@@ -144,11 +144,11 @@ python scripts/train.py --config configs/custom_digits.yaml
 
 ## 5. 模型兼容与权重边界
 
-`check_compatibility()` 检查任务、通道、尺寸、类别、预处理、归一化是否合法及可用性。LeNet 当前单通道 28×28 十类：通道影响第一层卷积，尺寸影响卷积结果和展平形状，类别影响输出层及标签语义。
+`check_compatibility()` 检查任务、通道、尺寸、类别、预处理、归一化是否合法及可用性。LeNet（`lenet`）和 Small CNN（`small_cnn`）都接收单通道 28×28 输入，输出十类 logits。本地划分文件齐全时，两种架构均可用于 MNIST 和 EMNIST MNIST。
 
-不同数据集可有各自的有效归一化，但推理必须使用该次训练保存的配置。网页仍固定使用 MNIST best_model.pth 及原配置，增加训练选项不会切换预测权重。架构兼容不能证明旧权重在新数据上的准确率，必须独立评估，不能沿用 MNIST 的 99.13%。
+不同数据集使用各自的归一化参数。默认识别使用内置 LeNet。切换到已训练模型后，Python 从对应实验的 `config.yaml` 读取架构和预处理参数，创建网络并加载同目录下的 `best_model.pth`。选择训练页的模型结构只设置此次训练参数。评估新架构或新数据集时，使用该组合的实际训练结果。
 
-不兼容先检查转换和标签；确实需要不同输入/类别时，另行实现并测试新架构，用 `register_model(..., capabilities=...)` 注册，再扩展配置适配。不要修改原 LeNet 来迁就新数据而破坏旧权重。本阶段没有新增网络。
+扩展同类模型时，在 Python 用 `register_model(..., capabilities=...)` 注册实际构造器，沿用 `num_classes` 和 `dropout` 参数。训练页根据接口返回的能力与兼容性生成选项。Small CNN 可在训练页选择，模型名称可以填 `small-cnn-emnist-v1`，识别页在训练成功后提供切换。涉及其他输入尺寸、颜色通道或类别数时，还需调整并验证推理预处理与客户端展示契约。
 
 ## 6. 实验元信息
 
@@ -156,7 +156,7 @@ python scripts/train.py --config configs/custom_digits.yaml
 
 详情标准字段为 experimentId、datasetId、datasetVersion、modelType、trainingConfig、metrics、weightsMetadata、status；原 id/config/weights 保留兼容。新配置写 data.dataset_id，有可靠版本再写 data.dataset_version。旧 lenet_mnist 仅在读取层补 datasetId，版本为空，不改原文件。缺失历史参数保持 null，不用默认值冒充历史。
 
-文件修改时间不是训练时间，四个权重文件不是四个架构。在线任务成功后自动登记实验与模型，保存在 runs/online/train_<UUID>/；动态切换仍属于后续阶段。
+在线任务成功后自动登记实验与模型，保存在 `runs/online/train_<UUID>/`。模型详情的训练时间来自任务元信息。每个模型可以关联最佳权重、最终权重及训练检查点，识别页按当前账号选中的模型加载推理权重。
 
 ## 7. 验证与排查
 

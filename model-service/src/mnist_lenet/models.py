@@ -87,3 +87,31 @@ class LeNet(nn.Module):
         x = F.relu(self.fc1(x))
         x = self.dropout(x)
         return self.fc2(x)
+
+
+@register_model("small_cnn", capabilities={
+    "name": "Small CNN", "description": "三层卷积的 28×28 灰度十类网络",
+    "inputChannels": 1, "inputSize": [28, 28], "numClasses": 10,
+    "supportedTaskTypes": ["digit_classification"],
+    "requiredPreprocessing": {"colorMode": "L", "pixelRange": [0, 1], "foreground": "bright"}})
+class SmallCNN(nn.Module):
+    def __init__(self, num_classes: int = 10, dropout: float = 0.3):
+        super().__init__()
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 16, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(16, 32, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, kernel_size=3, padding=1),
+            nn.ReLU(),
+        )
+        self.classifier = nn.Sequential(
+            nn.Flatten(),
+            nn.Dropout(dropout),
+            nn.Linear(64 * 7 * 7, num_classes),
+        )
+
+    def forward(self, x):
+        return self.classifier(self.features(x))

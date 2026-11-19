@@ -139,3 +139,9 @@ Python 先通过原会话 Ctrl+C 关闭以验证离线，再通过各自原会�
 - Python 模型目录和 Java 模型 DTO 传递真实 `datasetId`。模型详情显示训练来源。激活非内置模型时在 SQLite 保存来源，再次激活可修正该模型旧登记。缺失来源时拒绝激活。内置 MNIST 保留原登记。
 - Python 43 项中 42 通过、1 跳过。新增用例使用本地文件读取两套划分并检查批次形状，拒绝错误 IDX 文件头和长度。前端 13 项既有测试通过，生产构建成功。未执行 EMNIST 正式训练或发布 EMNIST 准确率。
 - Java 全套 53 项通过，验证模型目录标识传到 API 并在激活时写入 SQLite。首次全量测试受旧统计测试库残留数据影响，将原测试库保留在 `backend/target/` 并生成新测试库后通过。日志位于 `backend/target/emnist-integration-final.log` 和 `model-service/.runtime/emnist-integration-tests.log`。没有启动常驻服务。未进行网页实际提交训练及两端切换新权重的人工验收。
+
+## 2026-11-19 追加：注册 Small CNN 并接入训练选项与推理
+
+- 在 `models.py` 注册 `small_cnn`，采用 16、32、64 通道的三层卷积和两个池化层，保持 `1×28×28` 输入、十类 logits 输出及 `num_classes`、`dropout` 构造参数。沿用现有训练选项和按 `config.yaml` 加载权重的推理链路。
+- 两项回归用例先确认架构缺失，再验证训练选项、MNIST 和 EMNIST MNIST 配置、反向传播和存档权重恢复。用临时 EMNIST 配置和未训练权重实测 FastAPI 模型目录、就绪检查和预测，结果包含选定模型 ID 和十项概率。
+- Python 46 项通过、1 项因 Windows 符号链接权限跳过。前端 14 项通过，Vite 构建成功并保留产物大小提示。未启动常驻服务，未执行 Small CNN 网页一轮训练、正式训练或准确率对比。
