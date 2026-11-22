@@ -122,10 +122,7 @@ defineProps({
   aspect-ratio: 1;
   border: 1px solid #bcd1ff9c;
   border-radius: 16px;
-  background:
-    linear-gradient(#8eade22b 1px, transparent 1px) center / 15px 15px,
-    linear-gradient(90deg, #8eade22b 1px, transparent 1px) center / 15px 15px,
-    #deebff;
+  background: #deebff;
   color: #233f7e;
   box-shadow: 0 10px 28px #08152b40;
 }

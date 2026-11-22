@@ -5,7 +5,6 @@ import { api, deleteModel } from '../api'
 import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
-import PageHeader from '../components/PageHeader.vue'
 import SourceMark from '../components/SourceMark.vue'
 import Stamp from '../components/Stamp.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -44,16 +43,15 @@ const roles = {
 </script>
 
 <template>
-  <PageHeader title="模型管理" desc="同一架构的最佳、最终与训练 checkpoint 是不同的权重文件。">
-    <template #actions><SourceMark kind="real" text="真实模型 · 当前账号" /></template>
-  </PageHeader>
-
   <div class="page-body">
     <RemoteState :loading="loading" :error="error" :empty="data?.length === 0" empty-title="还没有登记模型" @retry="reload">
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">模型列表</h2>
-          <span class="panel-meta">{{ data?.length || 0 }} 个模型 · 当前推理使用「在用」权重</span>
+          <span class="panel-meta">
+            <SourceMark kind="real" text="真实模型 · 当前账号" />
+            <span>{{ data?.length || 0 }} 个模型 · 当前推理使用「在用」权重</span>
+          </span>
         </div>
         <div class="table-frame">
           <table class="grid">

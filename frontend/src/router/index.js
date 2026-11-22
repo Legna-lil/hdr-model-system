@@ -5,22 +5,69 @@ import { ElMessage } from 'element-plus'
 import { auth } from '../stores/auth.js'
 
 export const pages = [
-  { path: 'dashboard', title: '系统概览', file: 'Overview', icon: 'overview', group: '运行' },
-  { path: 'training', title: '模型训练', file: 'Training', icon: 'training', group: '运行' },
-  { path: 'monitor', title: '训练监控', file: 'Monitor', icon: 'monitor', group: '运行' },
-  { path: 'models', title: '模型管理', file: 'Models', icon: 'models', group: '资产' },
-  { path: 'recognition', title: '数字识别', file: 'Recognition', icon: 'recognition', group: '资产' },
-  { path: 'users', title: '用户管理', file: 'Users', icon: 'users', group: '管理' },
-  { path: 'statistics', title: '统计分析', file: 'Statistics', icon: 'stats', group: '管理' },
+  {
+    path: 'dashboard', title: '系统概览', file: 'Overview', icon: 'overview', group: '运行',
+    help: {
+      desc: '系统当前状态：在用模型、服务链路、已登记实验与最近任务。',
+      tips: ['指标卡可以直接跳到模型、识别或监控页面。', '指标来自本地实验文件；缺失值显示「未记录」，不补默认值。'],
+    },
+  },
+  {
+    path: 'training', title: '模型训练', file: 'Training', icon: 'training', group: '运行',
+    help: {
+      desc: '按四步配置一次真实训练，启动后自动跳转到训练监控。',
+      tips: ['参数、默认值与约束来自 Python 模型服务。', '本机 CPU 单任务，一次训练可能持续数分钟。', '训练期间可在监控页取消，取消在当前批次结束后生效。'],
+    },
+  },
+  {
+    path: 'monitor', title: '训练监控', file: 'Monitor', icon: 'monitor', group: '运行',
+    help: {
+      desc: '选择一个训练任务，查看进度、曲线、指标、日志与配置。',
+      tips: ['在线任务每 2 秒刷新；历史实验只读。', '取消不会删除已完成的轮次。'],
+    },
+  },
+  {
+    path: 'models', title: '模型管理', file: 'Models', icon: 'models', group: '模型',
+    help: {
+      desc: '查看已登记模型、权重文件与历史指标，并切换当前账号使用的识别模型。',
+      tips: ['同一架构的最佳、最终与训练 checkpoint 是不同的权重文件。', '切换只影响当前账号，其他用户不受影响。'],
+    },
+  },
+  {
+    path: 'recognition', title: '数字识别', file: 'Recognition', icon: 'recognition', group: '模型',
+    help: {
+      desc: '手写或上传图片，识别单个数字或一行 1–8 位数字串。',
+      tips: ['支持 PNG/JPEG，≤10 MB，宽高 ≤4096。', '数字串请让数字之间留出空隙。', '每次识别都会写入个人识别历史，可在统计分析页查看。'],
+    },
+  },
+  {
+    path: 'users', title: '用户管理', file: 'Users', icon: 'users', group: '管理',
+    help: {
+      desc: '本地 SQLite 账号列表；管理员账号受保护。',
+      tips: ['只能注销普通用户，注销后同名可重新注册为全新账号。', '模型与识别历史保留，但解除账号关联。'],
+    },
+  },
+  {
+    path: 'statistics', title: '统计分析', file: 'Statistics', icon: 'stats', group: '管理',
+    help: {
+      desc: '按四种口径查看识别表现：识别次数、数字分布、模型使用与识别历史。',
+      tips: ['趋势包含成功与失败提交；数字分布只统计成功结果。', '数字串按位计数；模型使用按成功提交次数统计。', '管理员可切换「全部用户 / 仅自己」。'],
+    },
+  },
 ]
 
-export const navGroups = ['运行', '资产', '管理'].map(label => ({
+export const navGroups = ['运行', '模型', '管理'].map(label => ({
   label,
   items: pages.filter(page => page.group === label),
 }))
 
+const profileHelp = {
+  desc: '当前账号信息与密码。',
+  tips: ['修改密码会让此前签发的全部会话失效，需要重新登录。'],
+}
+
 const views = import.meta.glob('../views/*.vue')
-const router = createRouter({ history: createWebHistory(), routes: [{path:'/',component:AdminLayout,meta:{requiresAuth:true},children:[{path:'',redirect:'/dashboard'},{path:'profile',meta:{title:'个人中心'},component:views['../views/Profile.vue']},...pages.map(({path,title,file})=>({path,meta:{title,adminOnly:path==='users'},component:views['../views/'+file+'.vue']}))]},{path:'/login',component:views['../views/Login.vue']},{path:'/register',component:views['../views/Register.vue']},{path:'/:pathMatch(.*)*',redirect:'/dashboard'}] })
+const router = createRouter({ history: createWebHistory(), routes: [{path:'/',component:AdminLayout,meta:{requiresAuth:true},children:[{path:'',redirect:'/dashboard'},{path:'profile',meta:{title:'个人中心',group:'管理',help:profileHelp},component:views['../views/Profile.vue']},...pages.map(({path,title,file,group,help})=>({path,meta:{title,group,help,adminOnly:path==='users'},component:views['../views/'+file+'.vue']}))]},{path:'/login',component:views['../views/Login.vue']},{path:'/register',component:views['../views/Register.vue']},{path:'/:pathMatch(.*)*',redirect:'/dashboard'}] })
 router.beforeEach(async to => {
   if (!to.meta.requiresAuth) return true
   try {

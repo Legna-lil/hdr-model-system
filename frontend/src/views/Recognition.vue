@@ -4,7 +4,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, activateModel, predictDigit } from '../api'
 import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
-import PageHeader from '../components/PageHeader.vue'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { validateUpload, imagePlacement } from '../utils/image-upload.js'
@@ -19,12 +18,13 @@ const uploaded = ref(false)
 const sequence = ref(false)
 const sequenceResult = ref(null)
 const selectedDigitIndex = ref(0)
+const eraser = ref(false)
 const inputWidth = computed(() => sequence.value ? 960 : 320)
 async function changeMode() {
   invalidate()
   await nextTick()
   context = canvas.value.getContext('2d')
-  context.strokeStyle = '#12203a'; context.lineWidth = 18; context.lineCap = 'round'; context.lineJoin = 'round'
+  applyBrush()
   clear()
 }
 const { data: models, loading: modelsLoading, error: modelsError, reload: reloadModels } = useRemote(api.models)
@@ -56,6 +56,20 @@ async function switchModel() {
 }
 let context, drawing = false, revision = 0, pending
 
+// Pen and eraser share one brush: the eraser paints the canvas background white.
+function applyBrush() {
+  if (!context) return
+  context.strokeStyle = eraser.value ? '#ffffff' : '#12203a'
+  context.lineWidth = eraser.value ? 40 : 18
+  context.lineCap = 'round'
+  context.lineJoin = 'round'
+}
+
+function toggleEraser() {
+  eraser.value = !eraser.value
+  applyBrush()
+}
+
 function invalidate() {
   revision++
   pending?.abort()
@@ -73,6 +87,8 @@ function showSequenceDigit(digit, index) {
 }
 function clear() {
   invalidate()
+  eraser.value = false
+  applyBrush()
   importing.value = false
   uploaded.value = false
   context.fillStyle = '#fff'
@@ -87,6 +103,7 @@ function start(e) {
   if (uploaded.value || importing.value || switching.value) return
   if (!e.isPrimary || e.button !== 0) return
   invalidate()
+  applyBrush()
   drawing = true
   canvas.value.setPointerCapture(e.pointerId)
   context.beginPath()
@@ -156,20 +173,13 @@ async function selectImage(event) {
 }
 onMounted(() => {
   context = canvas.value.getContext('2d')
-  context.strokeStyle = '#12203a'
-  context.lineWidth = 18
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
+  applyBrush()
   clear()
 })
 onBeforeUnmount(invalidate)
 </script>
 
 <template>
-  <PageHeader title="数字识别" desc="支持单数字或单行1–8位数字串，数字之间留空隙。上传PNG/JPEG（≤10 MB，宽高≤4096），建议白底深色笔迹。">
-    <template #actions><SourceMark kind="real" text="真实模型推理" /></template>
-  </PageHeader>
-
   <div class="page-body">
     <section class="panel recognition-model" aria-labelledby="recognition-model-title">
       <div class="model-toolbar">
@@ -203,6 +213,7 @@ onBeforeUnmount(invalidate)
             ref="canvas"
             :width="inputWidth"
             height="320"
+            :class="{ 'is-eraser': eraser }"
             aria-label="手写数字输入画布"
             @pointerdown="start"
             @pointermove="move"
@@ -216,6 +227,16 @@ onBeforeUnmount(invalidate)
           <div class="canvas-secondary">
             <el-button :loading="importing" :disabled="switching" @click="imageInput.click()">上传图片</el-button>
             <el-button @click="clear">{{ uploaded ? '返回手写' : '清空画布' }}</el-button>
+            <el-button
+              :class="{ 'is-active': eraser }"
+              :aria-pressed="eraser"
+              :disabled="uploaded || switching || importing"
+              title="橡皮擦（擦除后需要重新识别）"
+              @click="toggleEraser"
+            >
+              <AppIcon name="eraser" :size="16" />
+              橡皮擦
+            </el-button>
           </div>
           <el-button type="primary" :loading="loading" :disabled="importing || switching" @click="recognize">
             {{ loading ? '正在识别' : '识别数字' }}
@@ -230,7 +251,10 @@ onBeforeUnmount(invalidate)
       <section class="panel" :aria-busy="loading">
         <div class="panel-head">
           <h2 class="panel-title">识别结果</h2>
-          <span v-if="result" class="panel-meta mono">{{ modelName(result.modelId) }}</span>
+          <span class="panel-meta">
+            <SourceMark kind="real" text="真实模型推理" />
+            <span v-if="result" class="mono">{{ modelName(result.modelId) }}</span>
+          </span>
         </div>
 
         <div v-if="error" class="notice" role="alert" style="margin: 16px">
@@ -337,6 +361,20 @@ onBeforeUnmount(invalidate)
   aspect-ratio: auto;
   border-radius: 11px;
   box-shadow: 0 5px 20px #324d7814;
+}
+
+.canvas-stage canvas.is-eraser {
+  cursor: cell;
+}
+
+.canvas-secondary .el-button.is-active {
+  color: var(--accent-deep);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.canvas-secondary :deep(.icon) {
+  margin-right: 6px;
 }
 
 .canvas-actions, .canvas-secondary { flex-wrap: wrap; }

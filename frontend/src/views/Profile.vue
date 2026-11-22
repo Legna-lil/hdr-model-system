@@ -6,7 +6,6 @@ import { auth } from '../stores/auth.js'
 import { changePassword } from '../api/index.js'
 import { passwordChangeErrors } from '../utils/auth-validation.js'
 import AccountCancellation from '../components/AccountCancellation.vue'
-import PageHeader from '../components/PageHeader.vue'
 import Stamp from '../components/Stamp.vue'
 
 const router = useRouter()
@@ -46,16 +45,12 @@ async function submit() {
 </script>
 
 <template>
-  <PageHeader title="个人中心" desc="当前登录账号的信息；修改密码会让此前签发的全部会话失效。">
-    <template #actions><Stamp state="done" text="已认证" /></template>
-  </PageHeader>
-
   <div class="page-body">
     <div class="split">
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">账号信息</h2>
-          <span class="panel-meta">来自服务端</span>
+          <span class="panel-meta">来自服务端 <Stamp state="done" text="已认证" /></span>
         </div>
         <div class="panel-body">
           <dl v-if="user" class="fields is-pairs">

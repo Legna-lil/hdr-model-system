@@ -5,7 +5,6 @@ import { api, deactivateUser } from '../api'
 import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
-import PageHeader from '../components/PageHeader.vue'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
 
@@ -37,18 +36,15 @@ async function deactivate(row) {
 </script>
 
 <template>
-  <PageHeader title="用户管理" desc="账号来自本地 SQLite；管理员账号受保护，只能注销普通用户。">
-    <template #actions>
+  <div class="page-body">
+    <div class="page-toolbar">
       <form class="toolbar" @submit.prevent="reload">
         <el-input v-model="search" placeholder="搜索用户名" maxlength="50" clearable style="width: 220px" @clear="reload">
           <template #prefix><AppIcon name="search" :size="14" /></template>
         </el-input>
         <el-button native-type="submit" :loading="loading">搜索</el-button>
       </form>
-    </template>
-  </PageHeader>
-
-  <div class="page-body">
+    </div>
     <RemoteState :loading="loading" :error="error" :empty="data?.length === 0" empty-title="没有匹配的账号" @retry="reload">
       <section class="panel">
         <div class="panel-head">

@@ -3,9 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import RemoteState from '../components/RemoteState.vue'
-import PageHeader from '../components/PageHeader.vue'
 import SourceMark from '../components/SourceMark.vue'
-import Stamp from '../components/Stamp.vue'
 import { useRemote } from '../composables/useRemote'
 import { getTrainingOptions, createTrainingJob } from '../api'
 import { compatibleModels, validateTrainingParams } from '../utils/training-options'
@@ -14,11 +12,25 @@ const { data, loading, error, reload } = useRemote(getTrainingOptions)
 const form = ref()
 const router = useRouter()
 const submitting = ref(false)
+const step = ref(0)
 const params = reactive({})
 const compatible = computed(() => compatibleModels(data.value, params.datasetId))
 const selectedDataset = computed(() => data.value?.datasets.find(d => d.datasetId === params.datasetId))
 const selectedModel = computed(() => data.value?.modelTypes.find(m => m.modelType === params.modelType))
 const empty = computed(() => !!data.value && (!data.value.datasets.length || !data.value.modelTypes.length))
+
+const steps = [
+  { label: '数据集与架构', hint: '先确定这次训练用什么数据、什么网络结构。' },
+  { label: '超参数', hint: '设置训练轮数、批大小、学习率与优化策略。' },
+  { label: '命名', hint: '为这次实验和产出的模型起名，方便之后查找。' },
+  { label: '确认配置', hint: '核对一遍即将提交的参数，确认后开始真实训练。' },
+]
+const stepFields = [
+  ['datasetId', 'modelType'],
+  ['epochs', 'batchSize', 'learningRate', 'seed', 'optimizer', 'scheduler'],
+  ['experimentName', 'modelName'],
+  [],
+]
 const numericFields = [
   { key: 'epochs', label: 'Epoch', hint: '每个 epoch 遍历一次训练集' },
   { key: 'batchSize', label: 'Batch Size', hint: '每次前向传播的样本数' },
@@ -35,7 +47,7 @@ const rules = computed(() => Object.fromEntries(
 ))
 watch(data, options => {
   if (options) {
-    Object.assign(params, options.defaults, { experimentName: '' })
+    Object.assign(params, options.defaults, { experimentName: '', modelName: '' })
     form.value?.clearValidate()
   }
 })
@@ -43,46 +55,83 @@ function changeDataset() {
   if (!compatible.value.some(m => m.modelType === params.modelType)) params.modelType = compatible.value[0]?.modelType ?? ''
   form.value?.clearValidate()
 }
-async function validate() {
+
+async function validateStep(index) {
+  const fields = stepFields[index]
+  if (!fields?.length) return true
   try {
-    await form.value.validate()
-    ElMessage.info('参数校验通过，可提交真实训练任务。')
-  } catch { ElMessage.warning('请检查训练参数') }
+    await form.value.validateField(fields)
+    return true
+  } catch { return false }
 }
+
+async function next() {
+  if (!await validateStep(step.value)) return
+  step.value = Math.min(steps.length - 1, step.value + 1)
+}
+
+function prev() {
+  step.value = Math.max(0, step.value - 1)
+}
+
+function goTo(index) {
+  if (index < step.value) step.value = index
+}
+
 async function submit() {
   if (submitting.value) return
+  try { await form.value.validate() } catch { ElMessage.warning('请检查训练参数'); step.value = 0; return }
   submitting.value = true
   try {
-    try { await form.value.validate() } catch { ElMessage.warning('请检查训练参数'); return }
     const job = await createTrainingJob({ ...params })
-    ElMessage.success('训练任务已接收，正在跳转到监控页')
+    ElMessage.success('训练任务已接收，正在跳转到训练监控')
     router.push({ path: '/monitor', query: { job: job.id } })
   } catch (err) { ElMessage.error(err.message) }
   finally { submitting.value = false }
 }
+
 const range = key => {
   const rule = data.value?.constraints?.[key]
   return rule ? `${rule.min}–${rule.max}` : '—'
 }
+const displayName = value => (value && String(value).trim() ? value : '系统生成')
 </script>
 
 <template>
-  <PageHeader title="模型训练" desc="参数、默认值与兼容关系由 Python 模型服务提供；提交后执行真实本地训练。">
-    <template #actions><SourceMark kind="real" text="配置来自 Python" /></template>
-  </PageHeader>
-
   <div class="page-body">
     <RemoteState :loading="loading" :error="error" :empty="empty" empty-title="没有可用的数据集或模型" @retry="reload">
-      <div v-if="data && !empty" class="split is-narrow">
-        <section class="panel">
+      <div v-if="data && !empty" class="wizard">
+        <ol class="wizard-steps" aria-label="训练设置步骤">
+          <li
+            v-for="(item, index) in steps"
+            :key="item.label"
+            class="wizard-step"
+            :class="{ done: index < step, current: index === step }"
+          >
+            <button type="button" :disabled="index > step" :aria-current="index === step ? 'step' : undefined" @click="goTo(index)">
+              <span class="step-bar" aria-hidden="true" />
+              <span class="step-index mono">{{ index < step ? '✓' : String(index + 1).padStart(2, '0') }}</span>
+              <span class="step-label">{{ item.label }}</span>
+              <span class="step-state">{{ index < step ? '已完成' : index === step ? '进行中' : '待设置' }}</span>
+            </button>
+          </li>
+        </ol>
+
+        <section class="panel wizard-panel">
           <div class="panel-head">
-            <h2 class="panel-title">训练参数</h2>
-            <span class="panel-meta">真实提交 · 本机 CPU</span>
+            <div class="wizard-heading">
+              <h2 class="panel-title">{{ steps[step].label }}</h2>
+              <p class="muted wizard-hint">{{ steps[step].hint }}</p>
+            </div>
+            <span class="panel-meta">
+              <SourceMark kind="real" text="配置来自 Python" />
+              第 {{ step + 1 }} / {{ steps.length }} 步
+            </span>
           </div>
+
           <div class="panel-body">
             <el-form ref="form" :model="params" :rules="rules" label-position="top" :disabled="submitting">
-              <div class="form-group">
-                <span class="label">数据与结构</span>
+              <div v-show="step === 0" class="step-body">
                 <div class="form-grid">
                   <el-form-item label="数据集" prop="datasetId">
                     <el-select v-model="params.datasetId" @change="changeDataset">
@@ -107,13 +156,27 @@ const range = key => {
                     </el-select>
                   </el-form-item>
                 </div>
-                <p v-if="selectedModel" class="muted form-note">
+                <p v-if="selectedModel" class="muted step-note">
                   {{ selectedModel.name }} 与 {{ selectedDataset?.name }} 兼容；可用组合共 {{ compatible.length }} 个。
                 </p>
+
+                <section v-if="selectedDataset" class="dataset-brief" aria-label="数据集信息">
+                  <div class="row is-between dataset-brief-head">
+                    <h3 class="dataset-title">{{ selectedDataset.name }}</h3>
+                    <SourceMark kind="real" :text="selectedDataset.availability === 'available' ? '本地可用' : '不可用'" />
+                  </div>
+                  <p class="prose">{{ selectedDataset.description || '未提供描述' }}</p>
+                  <dl class="fields">
+                    <div><dt>输入</dt><dd class="mono">{{ selectedDataset.inputShape.join(' × ') }}</dd></div>
+                    <div><dt>类别</dt><dd class="mono">{{ selectedDataset.numClasses }} 类</dd></div>
+                    <div><dt>划分</dt><dd class="mono">{{ selectedDataset.supportedSplits.join(' / ') }}</dd></div>
+                    <div><dt>版本</dt><dd class="mono">{{ selectedDataset.datasetVersion ?? '未记录' }}</dd></div>
+                    <div><dt>归一化</dt><dd class="mono">mean {{ selectedDataset.normalization.mean.join(', ') }} · std {{ selectedDataset.normalization.std.join(', ') }}</dd></div>
+                  </dl>
+                </section>
               </div>
 
-              <div class="form-group">
-                <span class="label">超参数与实验命名</span>
+              <div v-show="step === 1" class="step-body">
                 <div class="form-grid">
                   <el-form-item v-for="field in numericFields" :key="field.key" :label="field.label" :prop="field.key">
                     <el-input-number
@@ -136,138 +199,227 @@ const range = key => {
                       <el-option v-for="s in data.schedulers" :key="s" :label="s" :value="s" />
                     </el-select>
                   </el-form-item>
-                  <el-form-item label="实验名称（可选）" prop="experimentName" class="form-wide">
-                    <el-input v-model="params.experimentName" :maxlength="data.constraints.experimentName.maxLength" placeholder="留空则使用默认名称" />
-                    <span class="field-hint">名称只用于展示；系统生成独立任务目录，重复名称不会覆盖原模型。</span>
+                </div>
+                <p class="muted step-note">训练可能持续数分钟；首次试用建议把 Epoch 设为 1。</p>
+              </div>
+
+              <div v-show="step === 2" class="step-body">
+                <div class="form-grid">
+                  <el-form-item label="实验名称（可选）" prop="experimentName">
+                    <el-input v-model="params.experimentName" :maxlength="data.constraints.experimentName.maxLength" placeholder="例如 lenet_mnist_baseline" />
+                    <span class="field-hint">留空则使用系统生成的名称；重复名称不会覆盖原实验。</span>
                   </el-form-item>
-                  <el-form-item v-if="data.constraints.modelName" label="模型名称（可选）" prop="modelName" class="form-wide">
+                  <el-form-item v-if="data.constraints.modelName" label="模型名称（可选）" prop="modelName">
                     <el-input v-model="params.modelName" :maxlength="data.constraints.modelName.maxLength" placeholder="例如 LeNet-EMNIST-v1" />
-                    <div class="muted">用于模型列表和切换。允许英文字母、数字、下划线和连字符，以字母或数字开头。</div>
+                    <span class="field-hint">用于模型列表和切换；字母、数字、下划线、连字符，字母或数字开头。</span>
                   </el-form-item>
+                </div>
+                <p class="muted step-note">命名只影响展示；系统仍会为这次训练生成独立的任务目录。</p>
+              </div>
+
+              <div v-show="step === 3" class="step-body">
+                <dl class="fields summary-fields">
+                  <div><dt>数据集</dt><dd>{{ selectedDataset?.name || '未选择' }}</dd></div>
+                  <div><dt>模型结构</dt><dd>{{ selectedModel?.name || '未选择' }}</dd></div>
+                  <div><dt>Epoch</dt><dd class="mono">{{ params.epochs }}</dd></div>
+                  <div><dt>Batch Size</dt><dd class="mono">{{ params.batchSize }}</dd></div>
+                  <div><dt>Learning Rate</dt><dd class="mono">{{ params.learningRate }}</dd></div>
+                  <div><dt>随机种子</dt><dd class="mono">{{ params.seed }}</dd></div>
+                  <div><dt>优化器</dt><dd class="mono">{{ params.optimizer }}</dd></div>
+                  <div><dt>学习率调度器</dt><dd class="mono">{{ params.scheduler }}</dd></div>
+                  <div><dt>实验名称</dt><dd class="mono">{{ displayName(params.experimentName) }}</dd></div>
+                  <div><dt>模型名称</dt><dd class="mono">{{ displayName(params.modelName) }}</dd></div>
+                </dl>
+                <div class="notice summary-notice">
+                  <span class="notice-mark" style="background: var(--accent)" />
+                  <div>
+                    <b>提交后开始真实训练</b>
+                    <p class="muted" style="margin-top: 2px">配置不可再修改；页面会自动跳到训练监控，可在那里查看进度或取消。</p>
+                  </div>
                 </div>
               </div>
             </el-form>
           </div>
+
+          <div class="panel-foot wizard-actions">
+            <el-button :disabled="step === 0 || submitting" @click="prev">上一步</el-button>
+            <div class="row">
+              <span v-if="!data.onlineTrainingAvailable" class="muted">在线训练当前不可用</span>
+              <el-button v-if="step < steps.length - 1" type="primary" @click="next">下一步</el-button>
+              <el-button
+                v-else
+                type="primary"
+                :loading="submitting"
+                :disabled="!compatible.length || !data.onlineTrainingAvailable"
+                @click="submit"
+              >启动训练</el-button>
+            </div>
+          </div>
         </section>
-
-        <aside class="stack training-summary">
-          <section class="record">
-            <div class="record-head">
-              <div>
-                <h2 class="record-title">本次配置</h2>
-                <p class="record-sub">提交后不可修改，可随时取消</p>
-              </div>
-              <Stamp :state="submitting ? 'running' : 'idle'" :text="submitting ? '提交中' : '待提交'" />
-            </div>
-            <div class="record-body">
-              <dl class="fields">
-                <div><dt>数据集</dt><dd>{{ selectedDataset?.name || '未选择' }}</dd></div>
-                <div><dt>模型结构</dt><dd>{{ selectedModel?.name || '未选择' }}</dd></div>
-                <div><dt>Epoch</dt><dd class="mono">{{ params.epochs }}</dd></div>
-                <div><dt>Batch Size</dt><dd class="mono">{{ params.batchSize }}</dd></div>
-                <div><dt>Learning Rate</dt><dd class="mono">{{ params.learningRate }}</dd></div>
-                <div><dt>优化器 / 调度器</dt><dd class="mono">{{ params.optimizer }} · {{ params.scheduler }}</dd></div>
-                <div><dt>随机种子</dt><dd class="mono">{{ params.seed }}</dd></div>
-                <div><dt>实验名称</dt><dd class="mono">{{ params.experimentName || '系统生成' }}</dd></div>
-                <div><dt>模型名称</dt><dd class="mono">{{ params.modelName || selectedModel?.name || '默认' }}</dd></div>
-              </dl>
-            </div>
-            <div class="record-foot is-column">
-              <el-button type="primary" style="width: 100%" :loading="submitting" :disabled="!compatible.length || !data.onlineTrainingAvailable" @click="submit">
-                启动训练
-              </el-button>
-              <div class="row is-between" style="width: 100%; margin-top: 8px">
-                <button class="link-btn" type="button" @click="validate">仅校验参数</button>
-                <span v-if="!data.onlineTrainingAvailable" class="muted">在线训练当前不可用</span>
-              </div>
-            </div>
-          </section>
-
-          <section v-if="selectedDataset" class="panel">
-            <div class="panel-head">
-              <h2 class="panel-title">数据集</h2>
-              <span class="panel-meta"><SourceMark kind="real" :text="selectedDataset.availability === 'available' ? '本地可用' : '不可用'" /></span>
-            </div>
-            <div class="panel-body stack is-tight">
-              <p class="prose">{{ selectedDataset.description || '未提供描述' }}</p>
-              <dl class="fields">
-                <div><dt>输入</dt><dd class="mono">{{ selectedDataset.inputShape.join(' × ') }}</dd></div>
-                <div><dt>类别</dt><dd class="mono">{{ selectedDataset.numClasses }} 类</dd></div>
-                <div><dt>划分</dt><dd class="mono">{{ selectedDataset.supportedSplits.join(' / ') }}</dd></div>
-                <div><dt>版本</dt><dd class="mono">{{ selectedDataset.datasetVersion ?? '未记录' }}</dd></div>
-              </dl>
-              <p class="muted">
-                归一化 mean={{ selectedDataset.normalization.mean.join(', ') }}，std={{ selectedDataset.normalization.std.join(', ') }}。
-                训练可能持续数分钟，请按需要设置 Epoch。
-              </p>
-            </div>
-          </section>
-        </aside>
       </div>
     </RemoteState>
   </div>
 </template>
 
 <style scoped>
-.form-group + .form-group {
-  margin-top: 18px;
-  padding-top: 20px;
-  border-top: 1px solid var(--rule);
+.wizard {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
 }
 
-.form-group > .label {
+.wizard-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wizard-step button {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wizard-step button:disabled {
+  cursor: default;
+}
+
+.step-bar {
   display: block;
-  margin-bottom: 13px;
-  font-family: var(--sans);
-  font-size: 13px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--rule);
+  transition: background 160ms ease;
+}
+
+.wizard-step.done .step-bar,
+.wizard-step.current .step-bar {
+  background: var(--accent);
+}
+
+.step-index {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+
+.wizard-step.done .step-index,
+.wizard-step.current .step-index {
+  color: var(--accent-deep);
+}
+
+.step-label {
+  font-size: 13.5px;
   font-weight: 700;
-  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+.wizard-step.done .step-label {
+  color: var(--ink-2);
+}
+
+.wizard-step.current .step-label {
   color: var(--ink);
+}
+
+.wizard-step button:not(:disabled):hover .step-label {
+  color: var(--accent-deep);
+}
+
+.step-state {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+
+.wizard-step.current .step-state {
+  color: var(--accent-deep);
+}
+
+.wizard-heading {
+  display: grid;
+  gap: 3px;
+}
+
+.wizard-hint {
+  font-size: 12px;
+}
+
+.step-body {
+  display: grid;
+  gap: 6px;
+  min-height: 300px;
+  align-content: start;
 }
 
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
+  gap: 0 22px;
 }
 
 .field-hint {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 11.5px;
   color: var(--ink-3);
 }
 
-.form-note {
-  margin-top: 4px;
+.step-note {
+  margin-top: 2px;
 }
 
-.form-wide {
-  grid-column: 1 / -1;
+.dataset-brief {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
 }
 
-.record-foot.is-column {
-  flex-direction: column;
-  align-items: stretch;
+.dataset-brief-head {
+  align-items: center;
 }
 
-.training-summary .record-head {
-  background: linear-gradient(115deg, #e9f0ff, #f7faff);
-  border-radius: var(--card-radius) var(--card-radius) 0 0;
+.dataset-title {
+  font-size: 14px;
+  font-weight: 700;
 }
 
-.training-summary .record-body { padding-block: 20px; }
-.training-summary .record-foot > .el-button { height: 42px; }
-.training-summary .fields dd { overflow-wrap: anywhere; }
+.summary-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 24px;
+}
 
-@media (min-width: 1081px) {
-  .training-summary {
-    position: sticky;
-    top: calc(var(--top-h) + 18px);
+.summary-notice {
+  margin-top: 6px;
+}
+
+.wizard-actions {
+  justify-content: space-between;
+}
+
+@media (max-width: 720px) {
+  .wizard-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
   }
-}
 
-@media (max-width: 480px) {
-  .form-grid { grid-template-columns: 1fr; }
+  .form-grid,
+  .summary-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .step-body {
+    min-height: 0;
+  }
 }
 </style>

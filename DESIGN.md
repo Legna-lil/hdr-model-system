@@ -2,18 +2,20 @@
 name: HDR Console
 description: 手写数字识别系统的 PC 管理端——可核对的实验目录
 colors:
-  ink: "#12203a"
-  ink-2: "#3a4b66"
-  ink-3: "#5c6c85"
-  ink-4: "#8b99ae"
-  rail: "#f7faff"
-  rail-2: "#e8f0fe"
-  ground: "#eef3fa"
+  ink: "#142443"
+  ink-2: "#34445e"
+  ink-3: "#50637e"
+  ink-4: "#687a95"
+  rail: "#f9fbff"
+  rail-2: "#e7efff"
+  ground: "#f2f5fb"
   paper: "#ffffff"
-  inset: "#f3f7fd"
-  rule: "#d9e2f0"
-  accent: "#2563eb"
-  accent-deep: "#1d4ed8"
+  inset: "#f5f8fd"
+  rule: "#dce5f2"
+  rule-strong: "#c5d3e8"
+  accent: "#315fd9"
+  accent-deep: "#244bb6"
+  accent-soft: "#eaf0ff"
   success: "#1f7a5c"
   warning: "#a8701a"
   danger: "#c0392b"
@@ -27,12 +29,12 @@ typography:
     letterSpacing: "-0.01em"
   headline:
     fontFamily: "'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif"
-    fontSize: "15px"
+    fontSize: "17px"
     fontWeight: 700
     lineHeight: 1.35
   title:
     fontFamily: "'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif"
-    fontSize: "13.5px"
+    fontSize: "15px"
     fontWeight: 700
     lineHeight: 1.4
   body:
@@ -53,7 +55,9 @@ typography:
     lineHeight: 1.4
 rounded:
   hairline: "1px"
-  base: "2px"
+  control: "8px"
+  card: "16px"
+  pill: "999px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -66,30 +70,35 @@ components:
   button-primary:
     backgroundColor: "{colors.accent}"
     textColor: "{colors.paper}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.control}"
     padding: "0 13px"
     height: "32px"
   button-default:
     backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.control}"
     padding: "0 13px"
     height: "32px"
   input:
     backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.control}"
     height: "32px"
   nav-item-active:
     backgroundColor: "{colors.rail-2}"
     textColor: "{colors.accent-deep}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.control}"
     height: "34px"
   record-card:
     backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.base}"
-    padding: "16px"
+    rounded: "{rounded.card}"
+    padding: "18px"
+  page-tile:
+    backgroundColor: "{colors.paper}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.card}"
+    padding: "16px 18px"
 ---
 
 # Design System: HDR Console
@@ -108,7 +117,7 @@ components:
 - 只有一种强调色（天青蓝），只给「当前/进行中」与主动作。
 - 一个签名动作：记录卡的纸标签 + 状态印章 + Epoch 格带。
 - 等宽字体承担所有字段名、ID、Epoch、指标，正文用系统无衬线。
-- 无阴影：深度只来自 1px 细线和背景明度差。
+- 页面标题只出现在顶栏面包屑里；卡片用 1px 细线 + 极淡投影分层。
 
 ## Colors
 
@@ -145,71 +154,72 @@ components:
 
 ### Hierarchy
 
-- **Display** (700, 22px, 1.2): 页面标题，每页只出现一次。
-- **Headline** (700, 15px, 1.35): 记录卡标题，如一次实验或一个模型的名字。
-- **Title** (700, 13.5px, 1.4): 面板标题。
+- **Display** (700, 22px, 1.2): 概览主视觉与空状态里的强调标题；普通页面不再另起大标题。
+- **Headline** (700, 17px, 1.35): 记录卡标题，如一次实验、一个模型的名字。
+- **Title** (700, 15px, 1.4): 面板标题与图表标题。
 - **Body** (400, 14px, 1.55): 正文与表单；说明性段落限制在 68ch 以内。
 - **Label** (500, 9.5px, 0.11em, 全大写): 字段名、表头、记录类型标签。中文标签不用全大写，只保留字距。
-- **Metric** (500, 19px, 等宽): 记录卡里的关键数字；表格里的数字统一 12.5px 等宽。
+- **Metric** (500, 19px, 等宽): 记录卡里的关键数字；表格里的数字统一 12.5px 等宽；统计口径磁贴的数字 30px。
 
 ### Named Rules
 
-**The One Title Rule.** 一页只写一次页面标题。顶栏不重复页面名，面包屑只在真的需要层级时出现；页面标题下方最多一句描述。
+**The Breadcrumb Title Rule.** 页面标题只写在顶栏面包屑的当前项里，正文不再重复标题与描述；页面说明放进面包屑右侧「?」的帮助浮层。
 
 **The Tabular Rule.** 任何会被纵向比较的数字都走等宽字体与 tabular numerals；比例数字不参与排版对齐。
 
 ## Layout
 
-左侧 228px 固定导轨，右侧 56px 顶栏 + 内容区。内容区最大 1360px 居中，左右留 32px。页面结构固定为：页面头（标题 + 一句描述 + 右侧动作，下缘 1px 细线）→ 内容区（18px 纵向节奏）。
+左侧 228px 固定导轨，右侧 62px 顶栏 + 内容区。内容区最大 1480px 居中，左右留 32px。页面不再有标题区：顶栏面包屑（分组 / 页面 / 「?」）承担标题，正文直接从工具栏或内容开始，纵向节奏 18px。
 
-一级页面固定七个，导航分成「运行 / 资产 / 管理」三组，组标签是 9.5px 等宽小字。详情不新开页面：模型用右侧抽屉，训练任务用页面内的任务选择器 + 标签页（曲线 / 指标 / 日志 / 配置）。
+一级页面固定七个，导航分成「运行 / 模型 / 管理」三组，组标签是 9.5px 等宽小字。详情不新开页面：模型用右侧抽屉，训练任务用页面内的任务选择器 + 标签页（曲线 / 指标 / 日志 / 配置）。
 
-1180px 以下两栏收成一栏（1080px 断点）；980px 以下导轨收成 64px 图标条；720px 以下导轨变成顶部横向滚动条，内容区单栏。
+1080px 以下两栏收成一栏；980px 以下导轨收成图标条；720px 以下导轨变成顶部横向滚动条，内容区单栏，工具栏左对齐。
 
 ## Elevation & Depth
 
-**系统不使用投影。** 深度只来自三段背景明度（地面 / 纸面 / 内嵌底）和 1px 细线。抽屉与对话框是唯一例外：它们用带偏移和模糊的投影表示浮层，而不是装饰。
+**卡片用一层极淡投影 + 1px 细线离开地面，不做悬浮表演。** 投影只有两级：卡片（`0 2px 3px #233c6610, 0 10px 24px #233c6605`）与浮层（带偏移和模糊，用于抽屉、对话框、下拉）。卡片 hover 时最多上移 1px，不放大阴影。
 
 ### Shadow Vocabulary
 
+- **card** (`0 2px 3px #233c6610, 0 10px 24px #233c6605`): 面板、记录卡、统计磁贴。
 - **overlay** (`0 18px 48px rgba(18,32,58,.14)`): 抽屉、对话框、下拉面板。
 - **overlay-light** (`0 10px 28px rgba(18,32,58,.1)`): 下拉菜单与消息提示。
 
 ### Named Rules
 
-**The Hairline Rule.** 需要分隔时先试 1px 细线，再试背景差；两者都不够才允许投影，且只用于浮层。
+**The Hairline Rule.** 需要分隔时先试 1px 细线，再试背景差；投影只用来表示「这一层浮在地面之上」。
 
 ## Shapes
 
-直角为主：卡片与输入是 2px 圆角，标签、印章、Epoch 格带是 1px 甚至 0。没有大圆角、没有胶囊形、没有描边图标底。记录卡的纸标签从卡片上缘垂下，是唯一一处「有方向」的造型。
+卡片 16px 圆角，控件 8px，标签与印章仍是 1px 直角，统计磁贴与面板同圆角。没有悬浮药丸、没有描边图标底。记录卡的纸标签从卡片上缘垂下，是唯一一处「有方向」的造型。
 
 ## Components
 
 ### Buttons
 
-- **Shape:** 2px 圆角，32px 高，13px 内边距。
+- **Shape:** 8px 圆角，32px 高，13px 内边距。
 - **Primary:** 天青蓝底、纸白字；承担「启动训练」「识别数字」这类唯一主动作。
 - **Hover / Focus:** hover 加深到 `accent-deep`；焦点用天青蓝 2px 外描边，偏移 2px。
-- **Secondary:** 纸白底 + 1px 细线 + 墨字；无阴影。危险操作只把文字与描边转暗红，不用大面积红色填充。
+- **Secondary:** 纸白底 + 1px 细线 + 墨字；无阴影。危险操作只把文字与描边转暗红，不用大面积红色填充。可切换的工具按钮（如橡皮擦）激活时用浅蓝底 + 蓝边 + 蓝字。
 
 ### Cards / Containers
 
-- **Corner Style:** 2px。
+- **Corner Style:** 16px。
 - **Background:** 纸白；地面为晨雾灰蓝。
-- **Border:** 1px 细线，无阴影。
-- **Internal Padding:** 面板 16px，记录卡 16px，表格单元 11px/14px。
+- **Border:** 1px 细线 + card 投影。
+- **Internal Padding:** 面板 18px，记录卡 18px，表格单元 11px / 14px。
 
 ### Inputs / Fields
 
-- **Style:** 纸白底、1px 细线、2px 圆角、32px 高；数字输入左对齐并占满列宽。
+- **Style:** 纸白底、1px 细线、8px 圆角、32px 高；数字输入左对齐并占满列宽。
 - **Focus:** 边框转天青蓝并加 3px 极淡蓝色光环。
 - **Error:** 暗红边框 + 下方 11px 说明；错误文案说清原因和下一步。
 
 ### Navigation
 
-- 导轨 228px，云白底 + 右侧 1px 细线；组标签 9.5px 等宽、四级墨；菜单项 34px 高、13px 字、圆角 2px。当前项用 `rail-2` 浅蓝底 + 蓝色文字 + 右侧 5px 天青蓝小方块标记，不用左侧色条。
-- 顶栏只放服务状态、同步时间、刷新与账号动作，不重复页面标题。
-- 720px 以下变成横向滚动的顶部导航，图标 + 文字不换行，右缘渐隐。
+- 导轨 228px，云白底 + 右侧 1px 细线；组标签 9.5px 等宽、四级墨；菜单项 34px 高、13px 字、8px 圆角。当前项用 `rail-2` 浅蓝底 + 蓝色文字 + 右侧 5px 天青蓝小方块标记，不用左侧色条。普通用户看不到「用户管理」。
+- 顶栏左侧是面包屑：`分组 / 页面 / ?`，分组可点回该组第一个页面；「?」打开本页功能说明浮层（一句描述 + 2–3 条要点）。顶栏右侧只放服务状态、刷新与账号动作。
+- 720px 以下面包屑只保留当前页面 + 「?」，导航变成横向滚动的顶部条。
 
 ### Record Card (signature)
 
@@ -217,23 +227,71 @@ components:
 
 ### Source Marks
 
-「真实数据 / 演示数据」不是彩色标签，而是一枚 9.5px 等宽小标记：真实数据是实心小方块，演示数据是空心小方块并转赭黄。它出现在面板头与页面头，克制但不会被省略。
+「真实数据 / 演示数据」不是彩色标签，而是一枚 9.5px 等宽小标记：真实数据是实心小方块，演示数据是空心小方块并转赭黄。它出现在面板头与工具栏，克制但不会被省略。
 
 ## Do's and Don'ts
 
 ### Do:
 
-- **Do** 每页只写一次标题，标题下最多一句描述。
+- **Do** 让顶栏面包屑承担页面标题，正文不再重复标题与描述；页面说明放进「?」浮层。
+- **Do** 页面级操作（搜索、筛选、刷新、切范围、选任务）放进顶部 `.page-toolbar`，左说明、右操作。
 - **Do** 用 1px 细线分区，用 18px 纵向节奏组织面板。
 - **Do** 让数字走等宽字体并对齐；缺失值写「未记录」，不用 0 填充。
 - **Do** 用记录卡承载「一次任务 / 一个模型 / 一个账号」，把详情收进抽屉或标签页。
+- **Do** 多步任务用分段进度条 + 单步校验；统计页用口径磁贴切换图表。
 - **Do** 给每个失败状态写清原因和下一步动作。
 
 ### Don't:
 
 - **Don't** 用四种颜色的指标卡或彩色顶部边框表达分类。
-- **Don't** 在标题上方加小号引导词或 eyebrow；标题自己承担层级。
-- **Don't** 给卡片加投影、渐变、玻璃效果或大圆角。
+- **Don't** 在正文里再写一遍面包屑已经给出的页面标题，或叠加面包屑 + h1 + 副标题三层重复。
+- **Don't** 给卡片叠多层投影、渐变、玻璃效果或超过 16px 的圆角。
 - **Don't** 让天青蓝出现在非状态、非主动作语境（分类标签、装饰、图标底色）。
-- **Don't** 在顶栏重复页面标题或叠加面包屑 + h1 + 副标题三层重复。
 - **Don't** 把每次训练任务堆成一张长表；监控页永远是「先选任务，再看一个任务」。
+- **Don't** 把统计口径解释塞回页面顶部；它们属于「?」浮层和每个口径磁贴的一句说明。
+
+## Design Methods
+
+2026-11-22 起，这套界面用五种固定方法组织页面。新页面优先复用它们，而不是重新发明标题区和布局。
+
+### 1. 面包屑即标题 (Breadcrumb as the page title)
+
+- 顶栏左侧固定为 `分组 / 页面`，分组是回到该组第一个页面的链接；页面名后紧跟一枚 22px 的「?」按钮。
+- 页面功能说明、统计口径、输入限制写进「?」浮层：一句描述 + 2–3 条要点。正文不再重复标题与说明。
+- 正文的第一块是工具栏或内容本身。不要为了「有个标题」再开一个标题区。
+- 效果：每页省下 60–90px 垂直空间，标题永远在同一位置，页面之间切换时不会跳动。
+
+### 2. 工具栏优先 (Toolbar-first page)
+
+- 页面级操作（搜索、筛选、刷新、切范围、选任务）排成一行：`.page-toolbar`，左侧 `.toolbar-note` 说明，右侧操作。
+- 操作多时允许换行；窄屏左对齐。操作不进入正文第一个面板头，也不随内容滚动。
+- 页面正文里只保留与「这一块数据」有关的局部操作（例如历史表内的筛选）。
+
+### 3. 分段进度条向导 (Step wizard)
+
+- 适用：需要按顺序填写、中途可回看、提交后不可改的任务（模型训练）。
+- 顶部 4 段进度条：每段一个步骤名 + 状态词（已完成 / 进行中 / 待设置）；已完成的步骤可点击回退，未到的不可跳。
+- 一次只显示一步的内容，单栏最大 1040px；底部固定「上一步」与「下一步 / 启动训练」。
+- 每步用 `validateField` 单独校验，最后一步复核全部并展示只读摘要；提交成功后直接跳到结果页（训练监控）。
+- 不为 3 个以内字段的简单表单使用向导；向导也不允许所有步骤同时展开。
+
+### 4. 口径磁贴 (Portfolio tiles)
+
+- 适用：同一份数据有多个观察角度的页面（统计分析）。
+- 顶部一排磁贴：序号 + 图标 + 名称 + 关键数字 + 一句口径说明；选中项蓝边、浅蓝底、深一号字重。
+- 下方只显示当前口径的一个面板（图表或表格）；切换磁贴即切换面板，不堆叠多个图表，也不整页滚动。
+- 磁贴是真正的按钮（`role="tab"` + `aria-selected`），键盘可达；移动端两列，360px 以下单列。
+
+### 5. 同源笔刷 (One brush, two tools)
+
+- 画布类工具把「画笔 / 橡皮擦」实现为同一支笔的两种状态：只改 `strokeStyle` 与 `lineWidth`，不引入第二套绘制逻辑。
+- 橡皮擦用画布背景色覆盖，宽度约为画笔的 2.2 倍；激活时按钮变浅蓝底 + 蓝边 + 蓝字，光标改为 cell。
+- 擦除即视为重新输入：清空旧结果、取消进行中的请求；与「清空画布」的区别只是擦除是局部的。
+
+### Named Rules
+
+**The Toolbar Rule.** 页面级操作永远在内容之前、一行以内；正文第一块不承担页面动作。
+
+**The One Step Rule.** 向导一次只问一件事，当前步必须能单独校验通过才允许前进。
+
+**The One Lens Rule.** 统计页同一时刻只展示一个口径；切换不滚动、不叠加。

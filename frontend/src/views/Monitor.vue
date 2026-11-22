@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import { api, cancelTrainingJob, getTrainingJobs } from '../api'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
-import PageHeader from '../components/PageHeader.vue'
 import Stamp from '../components/Stamp.vue'
 import SourceMark from '../components/SourceMark.vue'
 import DataChart from '../components/DataChart.vue'
@@ -176,8 +175,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PageHeader title="训练监控" desc="选择一个任务查看真实训练进度；在线任务每 2 秒刷新一次，历史实验只读。">
-    <template #actions>
+  <div class="page-body">
+    <div class="page-toolbar">
+      <span class="toolbar-note">在线任务每 2 秒刷新；历史实验只读</span>
       <el-select
         :model-value="selection"
         class="task-select"
@@ -196,10 +196,7 @@ onBeforeUnmount(() => {
       <el-button :loading="loading" @click="refresh">
         <AppIcon name="refresh" :size="15" />
       </el-button>
-    </template>
-  </PageHeader>
-
-  <div class="page-body">
+    </div>
     <RemoteState
       :loading="loading && !detail"
       :error="error"

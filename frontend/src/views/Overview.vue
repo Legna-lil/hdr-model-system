@@ -43,7 +43,7 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
         </div>
       </div>
       <div class="overview-art" aria-hidden="true">
-        <div class="overview-digit">8</div>
+        <div class="overview-digit">6</div>
         <span class="overview-scan"></span>
       </div>
     </section>
