@@ -45,7 +45,7 @@ fun HistoryScreen(session: Session, state: HistoryState, model: HistoryViewModel
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(if (record.success && record.digit == null) "结果 ${record.text} · 平均置信度 ${record.confidence?.let { String.format(Locale.ROOT, "%.2f%%", it * 100) } ?: "—"}" else if (record.success) "结果 ${record.text ?: record.digit} · 单数字置信度 ${String.format(Locale.ROOT, "%.2f", (record.confidence ?: 0.0) * 100)}%" else "识别失败 · 错误码 ${record.errorCode}")
                         Text(beijingTime(record.createdAt), style = MaterialTheme.typography.bodySmall)
-                        Text("模型：${record.modelId}", style = MaterialTheme.typography.bodySmall)
+                        Text("模型：${record.displayedModelName}", style = MaterialTheme.typography.bodySmall)
                         Text("耗时：${record.latencyMs} ms", style = MaterialTheme.typography.bodySmall)
                     }
                 }

@@ -35,7 +35,7 @@ fun PredictionDashboard(state: RecognitionState, modifier: Modifier = Modifier, 
             Row(Modifier.fillMaxWidth().height(30.dp).clickable(onClickLabel = "刷新当前模型", onClick = onRefreshModel),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(if (result == null) "当前模型" else "本次模型", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(result?.modelId ?: state.model?.id ?: "未获取 · 点此重试", Modifier.weight(1f),
+                Text(state.displayedModelName, Modifier.weight(1f),
                     style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("↻", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp)
             }

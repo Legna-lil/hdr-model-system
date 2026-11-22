@@ -2,10 +2,20 @@ package com.example.frontend_android.data
 
 data class User(val id: Long, val username: String, val nickname: String?, val role: String)
 data class Prediction(val digit: Int, val confidence: Float, val probabilities: List<Float>, val modelId: String, val historySaved: Boolean? = null, val text: String? = null, val digits: List<Prediction> = emptyList())
-data class ActiveModel(val id: String, val name: String)
+data class ActiveModel(val id: String, val name: String, val active: Boolean = false) {
+    val displayName: String get() = name.ifBlank { id }
+}
 data class HistoryRecord(val id: Long, val createdAt: String, val digit: Int?, val confidence: Double?,
-                         val modelId: String, val success: Boolean, val errorCode: String, val latencyMs: Long, val text: String? = null)
-data class HistoryPage(val items: List<HistoryRecord> = emptyList(), val page: Int = 1, val total: Long = 0)
+                         val modelId: String, val success: Boolean, val errorCode: String, val latencyMs: Long,
+                         val text: String? = null, val modelName: String? = null) {
+    val displayedModelName: String get() = modelName ?: modelId
+}
+data class HistoryPage(val items: List<HistoryRecord> = emptyList(), val page: Int = 1, val total: Long = 0) {
+    fun withModelNames(models: List<ActiveModel>): HistoryPage {
+        val names = models.associate { it.id to it.displayName }
+        return copy(items = items.map { it.copy(modelName = names[it.modelId]) })
+    }
+}
 data class Session(val server: String = "http://10.0.2.2:8080", val token: String? = null,
                    val user: User? = null, val revision: Long = 0)
 class ApiException(val status: Int, message: String) : Exception(message)

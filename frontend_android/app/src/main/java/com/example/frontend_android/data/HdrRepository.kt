@@ -1,26 +1,46 @@
 package com.example.frontend_android.data
 
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
 class HdrRepository(val sessions: SessionStore, private val api: ApiClient = ApiClient()) {
-    suspend fun availableModels(): List<ActiveModel> {
-        val values = call(sessions.state.value, Endpoints.MODELS) as JSONArray
-        return (0 until values.length()).map { values.getJSONObject(it).let { row -> ActiveModel(row.getString("id"), row.getString("name")) } }
+    suspend fun availableModels(): List<ActiveModel> = availableModels(sessions.state.value)
+
+    private suspend fun availableModels(snapshot: Session): List<ActiveModel> {
+        val values = call(snapshot, Endpoints.MODELS) as JSONArray
+        return (0 until values.length()).map { index ->
+            val row = values.getJSONObject(index)
+            val name = if (row.isNull("name")) "" else row.optString("name")
+            ActiveModel(row.getString("id"), name, row.optBoolean("active"))
+        }
     }
     suspend fun selectModel(id: String) {
         call(sessions.state.value, Endpoints.MODELS + "/" + java.net.URLEncoder.encode(id, "UTF-8") + "/activate", "POST")
     }
     suspend fun history(page: Int): HistoryPage {
-        val value = call(sessions.state.value, "/api/recognition/records?page=$page&size=20") as JSONObject
+        val snapshot = sessions.state.value
+        val value = call(snapshot, "/api/recognition/records?page=$page&size=20") as JSONObject
         val items = value.getJSONArray("items")
-        return HistoryPage((0 until items.length()).map { index ->
+        val history = HistoryPage((0 until items.length()).map { index ->
             val row = items.getJSONObject(index)
             HistoryRecord(row.getLong("id"), row.optString("createdAt"),
                 if (row.isNull("predictedDigit")) null else row.getInt("predictedDigit"),
                 if (row.isNull("confidence")) null else row.getDouble("confidence"),
                 row.getString("modelId"), row.getInt("success") == 1, row.optString("errorCode"), row.getLong("latencyMs"), if (row.isNull("predictedText")) null else row.getString("predictedText"))
         }, value.getInt("page"), value.getLong("total"))
+        if (history.items.isEmpty()) return history
+        val models = try {
+            availableModels(snapshot)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SessionChanged) {
+            throw e
+        } catch (e: Exception) {
+            sessions.checkCurrent(snapshot)
+            return history
+        }
+        return history.withModelNames(models)
     }
     suspend fun clearHistory() { call(sessions.state.value, "/api/recognition/records", "DELETE") }
     private suspend fun call(snapshot: Session, path: String, method: String = "GET", json: JSONObject? = null,
@@ -55,14 +75,6 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
         val data = api.request(snapshot, Endpoints.HEALTH, authenticated = false) as JSONObject
         if (snapshot.server != sessions.state.value.server) throw SessionChanged()
         require(data.getString("status") == "UP") { "后端尚未就绪" }
-    }
-    suspend fun activeModel(): ActiveModel? {
-        val models = call(sessions.state.value, Endpoints.MODELS) as JSONArray
-        for (i in 0 until models.length()) {
-            val model = models.getJSONObject(i)
-            if (model.getBoolean("active")) return ActiveModel(model.getString("id"), model.getString("name"))
-        }
-        return null
     }
     suspend fun changePassword(old: String, new: String) {
         val snapshot = sessions.state.value

@@ -27,7 +27,7 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
                 items(state.choices.size) { index ->
                     val choice = state.choices[index]
                     TextButton(onClick = { choosingModel = false; model.selectModel(choice.id) }, enabled = !state.busy) {
-                        Text(choice.id + if (choice.id == state.model?.id) "（当前）" else "")
+                        Text(choice.displayName + if (choice.id == state.model?.id) "（当前）" else "")
                     }
                 }
                 if (state.choices.isEmpty()) item { Text("暂无可选模型，请刷新模型信息") }

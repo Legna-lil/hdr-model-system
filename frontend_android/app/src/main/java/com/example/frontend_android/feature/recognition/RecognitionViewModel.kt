@@ -21,7 +21,15 @@ data class RecognitionState(val strokes: List<List<InkPoint>> = emptyList(), val
                             val uploadedImage: ByteArray? = null, val sequence: Boolean = false,
                             val busy: Boolean = false, val result: Prediction? = null, val error: String? = null,
                             val model: ActiveModel? = null, val modelMessage: String = "登录后查询当前模型",
-                            val choices: List<ActiveModel> = emptyList())
+                            val choices: List<ActiveModel> = emptyList()) {
+    val displayedModelName: String
+        get() {
+            val prediction = result ?: return model?.displayName ?: "未获取 · 点此重试"
+            return choices.firstOrNull { it.id == prediction.modelId }?.displayName
+                ?: model?.takeIf { it.id == prediction.modelId }?.displayName
+                ?: prediction.modelId
+        }
+}
 
 class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() {
     private val ink = Drawing()
@@ -76,8 +84,8 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
         modelRequest = viewModelScope.launch {
             try {
                 val choices = repository.availableModels()
-                val model = repository.activeModel()
-                mutable.update { it.copy(model = model, choices = choices, modelMessage = model?.name ?: "没有活跃模型") }
+                val model = choices.firstOrNull { it.active }
+                mutable.update { it.copy(model = model, choices = choices, modelMessage = model?.displayName ?: "没有活跃模型") }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutable.update { it.copy(model = null, modelMessage = e.message ?: "模型信息暂不可用") } }
         }
