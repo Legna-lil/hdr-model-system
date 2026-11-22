@@ -216,7 +216,6 @@ onBeforeUnmount(() => {
         <RemoteState v-if="taskError" :error="taskError" @retry="loadTask(selectedId)" />
 
         <section v-if="detail" class="record">
-          <span class="record-tab">{{ isJob ? 'Online run' : 'Experiment record' }}</span>
           <div class="record-head">
             <div class="grow">
               <h2 class="record-title">{{ detail.name }}</h2>

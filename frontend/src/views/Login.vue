@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import { auth } from '../stores/auth.js'
 import { safeRedirect } from '../utils/auth-validation.js'
+import AuthLayout from '../layouts/AuthLayout.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -36,41 +37,22 @@ async function submit() {
 </script>
 
 <template>
-  <div class="auth">
-    <aside class="auth-side">
-      <RouterLink class="brand" to="/" style="color: var(--rail-ink)">
-        <span class="brand-mark">H</span>
-        <span class="brand-text"><b>HDR Console</b><small>手写数字识别系统</small></span>
-      </RouterLink>
-      <div class="auth-message">
-        <b>训练、评估、登记、识别，<br>记在同一条记录里。</b>
-        <p>本地 LeNet 推理、真实训练历史与 SQLite 账号。演示数据始终单独标注，不冒充真实使用量。</p>
-      </div>
-      <div class="auth-facts">
-        <span>WEEK 01 · 本地开发环境</span>
-        <span>Vue 3 · Spring Boot · FastAPI</span>
-      </div>
-    </aside>
-
-    <main class="auth-main">
-      <div class="auth-form">
-        <h1>登录</h1>
-        <p class="auth-sub">使用课程项目账号进入管理控制台</p>
-        <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @keyup.enter="submit">
-          <el-form-item label="用户名" prop="username">
-            <el-input v-model="form.username" placeholder="请输入用户名" maxlength="32" clearable />
-          </el-form-item>
-          <el-form-item label="密码" prop="password">
-            <el-input v-model="form.password" type="password" show-password placeholder="请输入密码" />
-          </el-form-item>
-          <el-button class="auth-submit" type="primary" :loading="loading" @click="submit">登录</el-button>
-        </el-form>
-        <div class="auth-links">
-          <RouterLink to="/register">还没有账号？注册</RouterLink>
-          <RouterLink to="/">返回控制台</RouterLink>
-        </div>
-        <p class="muted" style="margin-top: 14px">没有默认管理员；首次使用请先注册账号，再由维护者在数据库中提升角色。</p>
-      </div>
-    </main>
-  </div>
+  <AuthLayout title="登录" description="使用你的账号进入手写数字识别控制台。">
+    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @keyup.enter="submit">
+      <el-form-item label="用户名" prop="username">
+        <el-input v-model="form.username" placeholder="请输入用户名" maxlength="32" autocomplete="username" clearable />
+      </el-form-item>
+      <el-form-item label="密码" prop="password">
+        <el-input v-model="form.password" type="password" autocomplete="current-password" show-password placeholder="请输入密码" />
+      </el-form-item>
+      <el-button class="access-submit" type="primary" :loading="loading" @click="submit">登录</el-button>
+    </el-form>
+    <template #links>
+      <RouterLink to="/register">还没有账号？注册</RouterLink>
+      <RouterLink to="/">返回控制台</RouterLink>
+    </template>
+    <template #note>
+      <p class="access-note">如需管理员权限，请先注册，再联系维护者分配角色。</p>
+    </template>
+  </AuthLayout>
 </template>

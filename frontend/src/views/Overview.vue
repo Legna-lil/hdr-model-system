@@ -5,7 +5,6 @@ import { useRemote } from '../composables/useRemote'
 import { useSystemStore } from '../stores/system'
 import { auth } from '../stores/auth.js'
 import RemoteState from '../components/RemoteState.vue'
-import PageHeader from '../components/PageHeader.vue'
 import Stamp from '../components/Stamp.vue'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -19,7 +18,11 @@ const activeModel = computed(() => models.value.find(model => model.active) || n
 const user = auth.user
 
 const acc = value => (value === null || value === undefined ? '未记录' : value.toFixed(2) + '%')
-const modelState = computed(() => (system.online === null ? 'unknown' : system.online ? 'on' : 'off'))
+const metrics = computed(() => summary.value ? [
+  { label: '已登记模型', value: summary.value.modelCount, icon: 'models', to: '/models' },
+  { label: '在用模型', value: summary.value.activeModels, icon: 'recognition', to: '/recognition' },
+  { label: '历史实验', value: summary.value.trainingTasks, icon: 'monitor', to: '/monitor' },
+] : [])
 const pythonState = computed(() => {
   if (error.value) return 'off'
   if (loading.value || !data.value) return 'unknown'
@@ -29,21 +32,33 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
 </script>
 
 <template>
-  <PageHeader title="系统概览" desc="当前推理模型、服务连接状态，以及已登记的历史实验。">
-    <template #actions>
-      <span v-if="summary" class="mono muted">
-        {{ summary.modelCount }} 个模型 · {{ summary.activeModels }} 个活跃 · {{ summary.trainingTasks }} 个实验
-      </span>
-    </template>
-  </PageHeader>
-
   <div class="page-body">
+    <section class="overview-hero">
+      <div class="overview-hero-copy">
+        <h1>手写数字识别</h1>
+        <p>在画布上手写或上传图片，使用当前模型识别单数字和数字串。</p>
+        <div class="overview-actions">
+          <RouterLink class="overview-cta is-primary" to="/recognition">开始识别 <AppIcon name="arrow" :size="17" /></RouterLink>
+          <RouterLink class="overview-cta" to="/training">训练模型</RouterLink>
+        </div>
+      </div>
+      <div class="overview-art" aria-hidden="true">
+        <div class="overview-digit">8</div>
+        <span class="overview-scan"></span>
+      </div>
+    </section>
     <RemoteState :loading="loading" :error="error" @retry="reload">
+      <div v-if="metrics.length" class="overview-metrics" aria-label="系统概览">
+        <RouterLink v-for="metric in metrics" :key="metric.label" :to="metric.to" class="panel overview-metric">
+          <div class="overview-metric-head"><span><AppIcon :name="metric.icon" />{{ metric.label }}</span><AppIcon name="arrow" :size="16" /></div>
+          <strong class="num">{{ metric.value }}</strong>
+        </RouterLink>
+      </div>
       <div class="split is-wide">
         <section v-if="activeModel" class="record">
-          <span class="record-tab">Active model</span>
           <div class="record-head">
             <div>
+              <p class="record-sub overview-model-label">当前识别模型</p>
               <h2 class="record-title">{{ activeModel.name || activeModel.id }}</h2>
               <p class="record-sub mono">
                 来自实验 {{ activeModel.experimentId || '未登记' }} · 版本 {{ activeModel.version || '未记录' }}
@@ -77,13 +92,12 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
             </p>
           </div>
           <div class="record-foot">
-            <span>每次识别都调用这个权重，切换功能尚未接入。</span>
+            <RouterLink to="/recognition">切换识别模型</RouterLink>
             <RouterLink class="row" to="/models" style="gap: 6px">查看模型详情 <AppIcon name="arrow" :size="14" /></RouterLink>
           </div>
         </section>
 
         <section v-else class="record">
-          <span class="record-tab">Active model</span>
           <div class="record-head">
             <div>
               <h2 class="record-title">暂无活跃模型</h2>
@@ -161,10 +175,102 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
           <RouterLink to="/training">去配置一次训练 →</RouterLink>
         </div>
         <div class="panel-foot">
-          <span>最佳准确率来自 MNIST 测试集，不等于网页手写识别准确率。</span>
+          <span>最佳准确率来自对应实验的测试集。</span>
           <RouterLink to="/statistics" style="color: var(--ink-3)">查看真实识别统计 →</RouterLink>
         </div>
       </section>
     </RemoteState>
   </div>
 </template>
+
+<style scoped>
+.page-body { margin-top: 0; }
+
+.overview-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(160px, 29vw, 370px);
+  align-items: center;
+  min-height: 238px;
+  overflow: hidden;
+  padding: clamp(24px, 3vw, 46px);
+  border-radius: 21px;
+  background: radial-gradient(ellipse at 95% 0%, #4f7beb 0%, transparent 65%), linear-gradient(118deg, #142754, #2146a2);
+  box-shadow: 0 12px 28px #193e8530;
+  color: #fff;
+}
+
+.overview-hero-copy { z-index: 1; }
+.overview-hero h1 { font-size: clamp(28px, 3.6vw, 52px); line-height: 1.2; letter-spacing: -0.045em; }
+.overview-hero p { margin-top: 14px; max-width: 38ch; color: #e0e9ff; line-height: 1.7; }
+.overview-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+
+.overview-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 15px;
+  border: 1px solid #ffffff60;
+  border-radius: var(--control-radius);
+  color: #fff;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.overview-cta:hover { color: #fff; background: #ffffff20; }
+.overview-cta.is-primary { border-color: #fff; background: #fff; color: #23449b; }
+.overview-cta.is-primary:hover { background: #eaf0ff; }
+.overview-cta:focus-visible { outline-color: #fff; }
+
+.overview-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 178px;
+  background-image: radial-gradient(circle, #dbe6ff66 1px, transparent 1.5px);
+  background-size: 19px 19px;
+  mask-image: linear-gradient(90deg, transparent, #000 24%, #000 84%, transparent);
+}
+
+.overview-digit {
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 132px;
+  border: 1px solid #cedcff7a;
+  border-radius: 26px;
+  background: linear-gradient(150deg, #b3c9ff38, #b3c9ff0c);
+  box-shadow: 0 15px 25px #102b8045, inset 0 0 20px #ffffff14;
+  color: #f0f5ff;
+  font: italic 700 106px/1 'Segoe UI', sans-serif;
+  transform: rotate(-9deg);
+}
+
+.overview-scan {
+  position: absolute;
+  inset: 50% 12% auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #a7d3ff, transparent);
+  box-shadow: 0 0 12px #bed8ff;
+}
+
+.overview-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.overview-metric { display: grid; gap: 8px; padding: 16px 19px; text-decoration: none; }
+.overview-metric:hover { border-color: #9db5ed; }
+.overview-metric-head, .overview-metric-head span { display: flex; align-items: center; gap: 8px; }
+.overview-metric-head { justify-content: space-between; color: var(--ink-3); }
+.overview-metric-head svg { color: var(--accent); }
+.overview-metric strong { font-size: 30px; color: var(--ink); }
+.overview-model-label { margin: 0 0 5px; }
+
+@media (max-width: 610px) {
+  .overview-hero { grid-template-columns: minmax(0, 1fr); }
+  .overview-art { display: none; }
+  .overview-metrics { gap: 8px; }
+  .overview-metric { padding: 12px 9px; }
+  .overview-metric-head { font-size: 12px; }
+  .overview-metric-head > svg { display: none; }
+}
+</style>

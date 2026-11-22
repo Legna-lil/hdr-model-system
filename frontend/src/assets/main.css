@@ -1,31 +1,33 @@
 /* ==========================================================================
    HDR Console — design system
-   World: index cards, blue edition. Cool paper, navy ink, a single blue
-   accent for the live/current state. Hairlines instead of shadows.
+   Light blue workspace with navy text and an indigo action color.
    ========================================================================== */
 
 :root {
   /* ink + paper */
-  --ink: #12203a;
-  --ink-2: #3a4b66;
-  --ink-3: #5c6c85;
-  --ink-4: #8b99ae;
+  --ink: #142443;
+  --ink-2: #34445e;
+  --ink-3: #50637e;
+  --ink-4: #687a95;
   --paper: #ffffff;
-  --ground: #eef3fa;
-  --inset: #f3f7fd;
-  --rule: #d9e2f0;
-  --rule-strong: #c3d0e4;
+  --ground: #f2f5fb;
+  --inset: #f5f8fd;
+  --rule: #dce5f2;
+  --rule-strong: #c5d3e8;
+  --card-radius: 16px;
+  --control-radius: 8px;
+  --card-shadow: 0 2px 3px #233c6610, 0 10px 24px #233c6605;
 
   /* rail */
-  --rail: #f7faff;
-  --rail-2: #e8f0fe;
+  --rail: #f9fbff;
+  --rail-2: #e7efff;
   --rail-ink: #12203a;
   --rail-dim: #5c6c85;
 
   /* state */
-  --accent: #2563eb;
-  --accent-deep: #1d4ed8;
-  --accent-soft: rgba(37, 99, 235, 0.08);
+  --accent: #315fd9;
+  --accent-deep: #244bb6;
+  --accent-soft: #eaf0ff;
   --ok: #1f7a5c;
   --warn: #a8701a;
   --bad: #c0392b;
@@ -38,8 +40,8 @@
 
   /* metrics */
   --rail-w: 228px;
-  --top-h: 56px;
-  --maxw: 1360px;
+  --top-h: 62px;
+  --maxw: 1480px;
   --pad: 32px;
 
   /* element plus */
@@ -70,8 +72,8 @@
   --el-bg-color: var(--paper);
   --el-bg-color-page: var(--ground);
   --el-bg-color-overlay: var(--paper);
-  --el-border-radius-base: 2px;
-  --el-border-radius-small: 2px;
+  --el-border-radius-base: var(--control-radius);
+  --el-border-radius-small: 5px;
   --el-font-size-base: 13px;
   --el-font-family: var(--sans);
   --el-box-shadow-light: 0 10px 28px rgba(18, 32, 58, 0.1);
@@ -224,7 +226,7 @@ textarea {
   flex-direction: column;
   width: var(--rail-w);
   padding: 22px 14px 16px;
-  background: var(--rail);
+  background: linear-gradient(165deg, #ffffff 0%, var(--rail) 55%, #edf3ff 100%);
   border-right: 1px solid var(--rule);
   color: var(--rail-ink);
 }
@@ -233,8 +235,9 @@ textarea {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 0 8px 26px;
+  padding: 2px 8px 26px;
   color: var(--ink);
+  text-decoration: none;
 }
 
 .brand:hover {
@@ -244,10 +247,11 @@ textarea {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  background: var(--accent);
-  border-radius: 2px;
+  width: 38px;
+  height: 38px;
+  background: linear-gradient(145deg, #547de9, #284fcb);
+  border-radius: 11px;
+  box-shadow: 0 5px 14px #315fd93d, inset 0 1px 1px #ffffff44;
   color: #fff;
   font-family: var(--mono);
   font-size: 17px;
@@ -297,12 +301,13 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  min-height: 40px;
   padding: 0 10px;
-  border-radius: 2px;
+  border-radius: 9px;
   color: var(--ink-2);
   font-size: 13px;
   letter-spacing: 0.01em;
+  text-decoration: none;
   transition: background 0.14s ease, color 0.14s ease;
 }
 
@@ -324,6 +329,7 @@ textarea {
 
 .nav-item.is-active {
   background: var(--rail-2);
+  box-shadow: inset 0 0 0 1px #dbe7ff;
   color: var(--accent-deep);
   font-weight: 600;
 }
@@ -379,7 +385,7 @@ textarea {
   justify-content: space-between;
   height: var(--top-h);
   padding: 0 var(--pad);
-  background: var(--paper);
+  background: #ffffffed;
   border-bottom: 1px solid var(--rule);
 }
 
@@ -436,7 +442,7 @@ textarea {
 .topbar-user {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-weight: 600;
   color: var(--ink);
   text-decoration: none;
@@ -456,8 +462,8 @@ textarea {
   text-transform: uppercase;
   color: var(--accent-deep);
   background: var(--accent-soft);
-  border-radius: 2px;
-  padding: 1px 5px;
+  border-radius: 6px;
+  padding: 2px 6px;
 }
 
 .link-btn {
@@ -480,7 +486,7 @@ textarea {
   width: 100%;
   max-width: var(--maxw);
   margin: 0 auto;
-  padding: 26px var(--pad) 40px;
+  padding: 30px var(--pad) 44px;
 }
 
 .page-foot {
@@ -501,12 +507,12 @@ textarea {
   align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
-  padding-bottom: 18px;
+  padding-bottom: 20px;
   border-bottom: 1px solid var(--rule);
 }
 
 .page-title {
-  font-size: 22px;
+  font-size: clamp(23px, 2.1vw, 32px);
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.2;
@@ -515,7 +521,7 @@ textarea {
 .page-desc {
   margin-top: 7px;
   max-width: 70ch;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 
@@ -523,7 +529,8 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   margin-top: 2px;
 }
 
@@ -540,7 +547,8 @@ textarea {
   min-width: 0;
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: 2px;
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
 }
 
 .panel-head {
@@ -548,8 +556,9 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 44px;
-  padding: 10px 16px;
+  flex-wrap: wrap;
+  min-height: 52px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--rule);
 }
 
@@ -562,7 +571,7 @@ textarea {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
@@ -584,7 +593,7 @@ textarea {
 }
 
 .panel-body {
-  padding: 16px;
+  padding: 18px;
 }
 
 .panel-body.is-flush {
@@ -594,6 +603,7 @@ textarea {
 .panel.is-plain {
   border: 0;
   background: transparent;
+  box-shadow: none;
 }
 
 .panel.is-plain .panel-head {
@@ -606,7 +616,8 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
   border-top: 1px solid var(--rule);
   font-size: 11.5px;
   color: var(--ink-3);
@@ -616,31 +627,11 @@ textarea {
 
 .record {
   position: relative;
+  min-width: 0;
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: 2px;
-}
-
-/* the tab hangs from the card's top edge, like a folder tab */
-.record-tab {
-  position: absolute;
-  top: 0;
-  left: 14px;
-  z-index: 1;
-  height: 20px;
-  padding: 0 9px;
-  background: var(--inset);
-  border: 1px solid var(--rule);
-  border-top: 0;
-  border-radius: 0 0 2px 2px;
-  font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 500;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  line-height: 19px;
-  color: var(--ink-3);
-  white-space: nowrap;
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
 }
 
 .record-head {
@@ -648,12 +639,12 @@ textarea {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 28px 16px 13px;
+  padding: 18px;
   border-bottom: 1px solid var(--rule);
 }
 
 .record-title {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
@@ -672,7 +663,7 @@ textarea {
 }
 
 .record-body {
-  padding: 15px 16px;
+  padding: 18px;
 }
 
 .record-foot {
@@ -680,7 +671,8 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
   border-top: 1px solid var(--rule);
   font-size: 12px;
   color: var(--ink-3);
@@ -961,13 +953,12 @@ table.grid {
 }
 
 table.grid th {
-  padding: 9px 14px;
+  padding: 11px 16px;
   background: var(--inset);
   border-bottom: 1px solid var(--rule);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   color: var(--ink-3);
   text-align: left;
@@ -975,7 +966,7 @@ table.grid th {
 }
 
 table.grid td {
-  padding: 11px 14px;
+  padding: 13px 16px;
   border-bottom: 1px solid #e8eef8;
   color: var(--ink-2);
   vertical-align: middle;
@@ -1070,7 +1061,7 @@ table.grid tr.is-selected td {
   padding: 12px 14px;
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: 2px;
+  border-radius: var(--control-radius);
   font-size: 12.5px;
   color: var(--ink-2);
 }
@@ -1137,106 +1128,6 @@ table.grid tr.is-selected td {
 
 .tab-panel {
   padding: 14px 16px;
-}
-
-/* ---------------------------------------------------------------- auth */
-
-.auth {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
-  min-height: 100vh;
-  background: var(--paper);
-}
-
-.auth-side {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 40px 44px;
-  background: #e8f0fe;
-  border-right: 1px solid var(--rule);
-  color: var(--ink);
-}
-
-.auth-side .brand {
-  padding: 0;
-}
-
-.auth-message {
-  max-width: 360px;
-}
-
-.auth-message b {
-  display: block;
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-}
-
-.auth-message p {
-  margin-top: 14px;
-  font-size: 12.5px;
-  line-height: 1.8;
-  color: var(--ink-2);
-}
-
-.auth-facts {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: rgba(18, 32, 58, 0.55);
-}
-
-.auth-main {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px;
-}
-
-.auth-form {
-  width: 100%;
-  max-width: 348px;
-}
-
-.auth-form h1 {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.auth-form .auth-sub {
-  margin: 6px 0 26px;
-  font-size: 12.5px;
-  color: var(--ink-3);
-}
-
-.auth-submit {
-  width: 100%;
-  margin-top: 8px;
-}
-
-.auth-links {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 20px;
-  font-size: 12.5px;
-  color: var(--ink-3);
-}
-
-.auth-links a {
-  color: var(--ink-2);
-}
-
-.auth-links a:hover {
-  color: var(--accent);
 }
 
 /* ---------------------------------------------------------------- recognition */
@@ -1368,9 +1259,9 @@ table.grid tr.is-selected td {
 
 .el-button {
   --el-button-font-weight: 500;
-  height: 32px;
+  height: 36px;
   padding: 0 13px;
-  border-radius: 2px;
+  border-radius: var(--control-radius);
   font-size: 12.5px;
   letter-spacing: 0.01em;
 }
@@ -1431,7 +1322,7 @@ table.grid tr.is-selected td {
 .el-input,
 .el-select,
 .el-input-number {
-  --el-input-height: 32px;
+  --el-input-height: 36px;
   font-size: 13px;
 }
 
@@ -1445,11 +1336,11 @@ table.grid tr.is-selected td {
 
 .el-input__wrapper,
 .el-select__wrapper {
-  min-height: 32px;
+  min-height: 36px;
   padding: 1px 10px;
   background: var(--paper);
   border: 1px solid var(--rule-strong);
-  border-radius: 2px;
+  border-radius: var(--control-radius);
   box-shadow: none !important;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
@@ -1467,7 +1358,7 @@ table.grid tr.is-selected td {
 }
 
 .el-input__inner {
-  height: 30px;
+  height: 34px;
   color: var(--ink);
 }
 
@@ -1532,13 +1423,11 @@ table.grid tr.is-selected td {
 }
 
 .el-table th.el-table__cell {
-  padding: 9px 0;
+  padding: 11px 0;
   background: var(--inset);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
   color: var(--ink-3);
 }
 
@@ -1652,7 +1541,7 @@ table.grid tr.is-selected td {
 .el-dialog {
   padding: 0;
   border: 1px solid var(--rule);
-  border-radius: 2px;
+  border-radius: var(--card-radius);
   background: var(--paper);
 }
 
@@ -1687,6 +1576,7 @@ table.grid tr.is-selected td {
   margin: 0;
   padding: 16px 20px 12px;
   border-bottom: 1px solid var(--rule);
+  background: var(--inset);
   color: var(--ink);
   font-size: 14px;
   font-weight: 600;
@@ -1781,7 +1671,7 @@ table.grid tr.is-selected td {
 }
 
 .el-message-box {
-  border-radius: 2px;
+  border-radius: var(--card-radius);
   border: 1px solid var(--rule);
   padding: 18px 20px;
 }
@@ -1934,6 +1824,7 @@ pre.log {
   .page-actions {
     width: 100%;
     flex-wrap: wrap;
+    justify-content: flex-start;
   }
 }
 
@@ -2037,29 +1928,5 @@ pre.log {
 
   .page-title {
     font-size: 20px;
-  }
-
-  .auth {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .auth-side {
-    padding: 24px;
-    border-right: 0;
-    border-bottom: 1px solid var(--rule);
-  }
-
-  .auth-message b {
-    font-size: 20px;
-  }
-
-  .auth-facts,
-  .auth-message p {
-    display: none;
-  }
-
-  .auth-main {
-    padding: 28px 20px;
-    align-items: flex-start;
   }
 }

@@ -150,9 +150,8 @@ const range = key => {
           </div>
         </section>
 
-        <aside class="stack">
+        <aside class="stack training-summary">
           <section class="record">
-            <span class="record-tab">Run config</span>
             <div class="record-head">
               <div>
                 <h2 class="record-title">本次配置</h2>
@@ -169,7 +168,7 @@ const range = key => {
                 <div><dt>Learning Rate</dt><dd class="mono">{{ params.learningRate }}</dd></div>
                 <div><dt>优化器 / 调度器</dt><dd class="mono">{{ params.optimizer }} · {{ params.scheduler }}</dd></div>
                 <div><dt>随机种子</dt><dd class="mono">{{ params.seed }}</dd></div>
-                <div><dt>实验名称</dt><dd class="mono">{{ params.experimentName || '默认' }}</dd></div>
+                <div><dt>实验名称</dt><dd class="mono">{{ params.experimentName || '系统生成' }}</dd></div>
                 <div><dt>模型名称</dt><dd class="mono">{{ params.modelName || selectedModel?.name || '默认' }}</dd></div>
               </dl>
             </div>
@@ -211,14 +210,19 @@ const range = key => {
 
 <style scoped>
 .form-group + .form-group {
-  margin-top: 16px;
-  padding-top: 16px;
+  margin-top: 18px;
+  padding-top: 20px;
   border-top: 1px solid var(--rule);
 }
 
 .form-group > .label {
   display: block;
-  margin-bottom: 10px;
+  margin-bottom: 13px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--ink);
 }
 
 .form-grid {
@@ -230,8 +234,8 @@ const range = key => {
 .field-hint {
   display: block;
   margin-top: 2px;
-  font-size: 10.5px;
-  color: var(--ink-4);
+  font-size: 11.5px;
+  color: var(--ink-3);
 }
 
 .form-note {
@@ -247,11 +251,23 @@ const range = key => {
   align-items: stretch;
 }
 
-/* keep the run config and its action in view while the form scrolls */
+.training-summary .record-head {
+  background: linear-gradient(115deg, #e9f0ff, #f7faff);
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
+}
+
+.training-summary .record-body { padding-block: 20px; }
+.training-summary .record-foot > .el-button { height: 42px; }
+.training-summary .fields dd { overflow-wrap: anywhere; }
+
 @media (min-width: 1081px) {
-  .stack > .record {
+  .training-summary {
     position: sticky;
     top: calc(var(--top-h) + 18px);
   }
+}
+
+@media (max-width: 480px) {
+  .form-grid { grid-template-columns: 1fr; }
 }
 </style>

@@ -5,6 +5,7 @@ import SourceMark from './SourceMark.vue'
 
 const props = defineProps({
   title: { type: String, required: true },
+  description: { type: String, default: '' },
   labels: { type: Array, default: () => [] },
   series: { type: Array, default: () => [] },
   type: { type: String, default: 'line' },
@@ -13,21 +14,28 @@ const props = defineProps({
   percentage: Boolean,
   horizontal: Boolean,
   showAllLabels: Boolean,
+  integerTicks: Boolean,
   height: { type: Number, default: 210 },
 })
 
 const host = ref(null)
-const mono = "'Cascadia Mono', Consolas, monospace"
+const mono = "'Cascadia Mono', Consolas, 'Microsoft YaHei UI', monospace"
+const primary = '#315fd9'
+const teal = '#087b72'
+const axisInk = '#50627b'
 let chart
 let observer
 
 function render() {
   if (!chart) return
+  const isBar = props.type === 'bar'
+  const hasLegend = props.series.length > 1
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const categoryAxis = {
-    type: 'category', boundaryGap: props.type === 'bar', data: props.labels,
-    axisLine: { lineStyle: { color: '#d9e2f0' } }, axisTick: { show: false },
+    type: 'category', boundaryGap: isBar, data: props.labels,
+    axisLine: { lineStyle: { color: '#dce5f2' } }, axisTick: { show: false },
     axisLabel: {
-      color: '#5c6c85', fontSize: 10, fontFamily: mono, lineHeight: 14,
+      color: axisInk, fontSize: 11, fontFamily: mono, lineHeight: 15, margin: 10,
       hideOverlap: !(props.showAllLabels || props.horizontal),
       interval: props.showAllLabels || props.horizontal ? 0 : 'auto',
       showMinLabel: props.showAllLabels ? true : undefined,
@@ -42,33 +50,43 @@ function render() {
   }
   const valueAxis = {
     type: 'value', min: props.percentage ? 0 : undefined, max: props.percentage ? 100 : undefined,
-    minInterval: props.horizontal ? 1 : undefined,
-    splitLine: { lineStyle: { color: '#e8eef8' } }, axisLine: { show: false }, axisTick: { show: false },
-    axisLabel: { color: '#5c6c85', fontSize: 10, fontFamily: mono },
+    minInterval: props.horizontal || props.integerTicks ? 1 : undefined,
+    splitLine: { lineStyle: { color: '#e7edf7', type: 'dashed' } },
+    axisLine: { show: false }, axisTick: { show: false },
+    axisLabel: {
+      color: axisInk, fontSize: 11, fontFamily: mono, margin: 10,
+      formatter: props.percentage ? '{value}%' : undefined,
+    },
   }
   chart.setOption(
     {
-      animationDuration: 420,
+      animation: !reduceMotion,
+      animationDuration: 380,
       animationEasing: 'cubicOut',
-      grid: { left: props.horizontal ? 12 : props.showAllLabels ? 36 : 4, right: props.horizontal || props.showAllLabels ? 44 : 18, top: 28, bottom: props.horizontal || props.showAllLabels ? 12 : 4, containLabel: true },
-      color: ['#2563eb', '#12203a', '#7fa3f5'],
+      grid: {
+        left: props.showAllLabels ? 30 : 18, right: props.showAllLabels ? 30 : 22,
+        top: hasLegend ? 36 : 17, bottom: 18, containLabel: true,
+      },
+      color: props.horizontal ? [teal, primary, '#a66a35'] : [primary, teal, '#a66a35'],
       tooltip: {
         trigger: 'axis',
         backgroundColor: '#ffffff',
-        borderColor: '#d9e2f0',
+        borderColor: '#dce5f2',
         borderWidth: 1,
-        padding: [8, 10],
-        textStyle: { color: '#3a4b66', fontSize: 11, fontFamily: mono },
-        axisPointer: { lineStyle: { color: '#c3d0e4', type: 'dashed' } },
+        padding: [10, 12],
+        confine: true,
+        textStyle: { color: '#263954', fontSize: 12, fontFamily: mono },
+        axisPointer: { lineStyle: { color: '#a8b8d4', type: 'dashed' } },
       },
       legend: {
-        top: 0,
-        right: 0,
-        icon: 'rect',
+        show: hasLegend,
+        top: 7,
+        right: 18,
+        icon: 'roundRect',
         itemWidth: 8,
         itemHeight: 8,
         itemGap: 14,
-        textStyle: { color: '#3a4b66', fontSize: 10.5, fontFamily: mono },
+        textStyle: { color: '#263954', fontSize: 11, fontFamily: mono },
       },
       xAxis: props.horizontal ? valueAxis : categoryAxis,
       yAxis: props.horizontal ? { ...categoryAxis, inverse: true } : valueAxis,
@@ -77,11 +95,17 @@ function render() {
         data: item.data,
         type: props.type,
         smooth: false,
-        showSymbol: false,
-        symbolSize: 4,
-        lineStyle: { width: 1.5 },
-        itemStyle: { borderRadius: props.type === 'bar' ? [1, 1, 0, 0] : 0 },
-        barMaxWidth: 22,
+        showSymbol: props.showAllLabels,
+        symbolSize: 6,
+        lineStyle: { width: 2.5 },
+        areaStyle: !isBar && props.showAllLabels && !hasLegend ? {
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [{ offset: 0, color: '#315fd939' }, { offset: 1, color: '#315fd902' }],
+          },
+        } : undefined,
+        itemStyle: { borderRadius: isBar ? (props.horizontal ? [0, 5, 5, 0] : [5, 5, 0, 0]) : 0 },
+        barMaxWidth: 28,
         emphasis: { focus: 'series' },
       })),
     },
@@ -96,7 +120,7 @@ onMounted(() => {
   observer.observe(host.value)
 })
 
-watch(() => [props.labels, props.series, props.type, props.percentage, props.horizontal, props.showAllLabels], render, { deep: true })
+watch(() => [props.labels, props.series, props.type, props.percentage, props.horizontal, props.showAllLabels, props.integerTicks], render, { deep: true })
 
 onBeforeUnmount(() => {
   observer?.disconnect()
@@ -107,14 +131,17 @@ onBeforeUnmount(() => {
 <template>
   <section class="panel">
     <div class="panel-head">
-      <h2 class="panel-title">{{ title }}</h2>
-      <span class="panel-meta"><SourceMark :kind="sourceKind" :text="sourceLabel" /></span>
+      <div>
+        <h2 class="panel-title">{{ title }}</h2>
+        <p v-if="description" class="muted">{{ description }}</p>
+      </div>
+      <span v-if="sourceLabel" class="panel-meta"><SourceMark :kind="sourceKind" :text="sourceLabel" /></span>
     </div>
     <div
       ref="host"
       :style="{ height: height + 'px' }"
       role="img"
-      :aria-label="title + '（' + sourceLabel + '）'"
+      :aria-label="[title, description, sourceLabel].filter(Boolean).join('，')"
     />
   </section>
 </template>
