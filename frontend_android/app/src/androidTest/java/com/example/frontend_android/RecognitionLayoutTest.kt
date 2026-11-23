@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -87,6 +88,7 @@ class RecognitionLayoutTest {
             }
         }
         compose.onNodeWithTag("handwriting-pad").assertIsDisplayed()
+        compose.onNodeWithTag("recognition-workspace").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.ScrollBy))
         for (label in listOf("撤销", "清空", "开始识别")) compose.onNodeWithText(label).assertIsDisplayed()
         for (digit in 0..9) compose.onNodeWithTag("gauge-$digit").assertIsDisplayed()
         compose.onNodeWithText("layout-fixture-model").assertIsDisplayed()
@@ -130,6 +132,9 @@ class RecognitionLayoutTest {
             }
         }
         compose.onNodeWithText("01234567").assertIsDisplayed()
+        compose.onNodeWithTag("recognition-workspace").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.ScrollBy))
+        for (label in listOf("撤销", "清空", "开始识别")) compose.onNodeWithText(label).assertIsDisplayed()
+        for (digit in 0..9) compose.onNodeWithTag("gauge-$digit").assertIsDisplayed()
         val gauge = compose.onNodeWithTag("gauge-0").fetchSemanticsNode().boundsInRoot
         assertTrue("Sequence primary gauge must retain at least 160dp height", gauge.height >= with(compose.density) { 160.dp.toPx() })
         compose.onNodeWithText("第1位 ▾").performClick()

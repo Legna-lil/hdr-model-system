@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -30,6 +31,8 @@ import com.example.frontend_android.feature.recognition.RecognitionViewModel
 import com.example.frontend_android.feature.history.HistoryViewModel
 import com.example.frontend_android.feature.history.HistoryScreen
 import com.example.frontend_android.ui.theme.Frontend_androidTheme
+import com.example.frontend_android.ui.components.ConsoleGlyph
+import com.example.frontend_android.ui.components.ConsoleIcon
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,23 +72,17 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(localNetwork) { if (localNetwork) account.connect() }
                 Scaffold(containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
-                        NavigationBar {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                             NavigationBarItem(selected = destination == "recognition", onClick = { destination = "recognition" },
-                                icon = { Text("✎") }, label = { Text("数字识别") })
+                                icon = { ConsoleIcon(ConsoleGlyph.Pen) }, label = { Text("数字识别") })
                             NavigationBarItem(selected = destination == "history", onClick = { destination = "history" },
-                                icon = { Text("≡") }, label = { Text("识别历史") })
+                                icon = { ConsoleIcon(ConsoleGlyph.History) }, label = { Text("识别历史") })
                             NavigationBarItem(selected = destination == "account", onClick = { destination = "account" },
-                                icon = { Text("◎") }, label = { Text("我的") })
+                                icon = { ConsoleIcon(ConsoleGlyph.Account) }, label = { Text("我的") })
                         }
                     }) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding)) {
-                        Surface(color = MaterialTheme.colorScheme.surface) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = if (destination == "recognition") 8.dp else 16.dp)) {
-                                Text(when (destination) { "recognition" -> "手写数字识别"; "history" -> "识别历史"; else -> "我的" }, style = if (destination == "recognition") MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
-                                Text("HDR  /  ${when (destination) { "recognition" -> "写下数字，即刻识别"; "history" -> "查看与管理自己的识别记录"; else -> "账号与服务设置" }}", style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                        ConsoleHeader(destination)
                         if (!localNetwork) {
                             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -108,5 +105,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConsoleHeader(destination: String) {
+    val title = when (destination) { "recognition" -> "手写数字识别"; "history" -> "识别历史"; else -> "我的" }
+    val icon = when (destination) {
+        "recognition" -> ConsoleGlyph.Pen
+        "history" -> ConsoleGlyph.History
+        else -> ConsoleGlyph.Account
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
+            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                ConsoleIcon(icon, Modifier.size(20.dp))
+            }
+        }
+        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1)
     }
 }
