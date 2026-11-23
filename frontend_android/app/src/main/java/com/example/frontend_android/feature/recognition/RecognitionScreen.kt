@@ -1,11 +1,14 @@
 package com.example.frontend_android.feature.recognition
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.frontend_android.ui.components.Section
@@ -37,7 +40,7 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
         if (uri != null) model.selectImage(resolver, uri)
     }
     if (!loggedIn) {
-        Box(Modifier.fillMaxSize().padding(16.dp)) {
+        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
             Section("开始手写识别") {
                 Text("登录后写下一个0–9数字，即可查看真实模型的识别结果。")
                 Button(onClick = login) { Text("前往我的 · 登录 / 注册") }
@@ -45,23 +48,34 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
         }
     } else {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { picker.launch("image/*") }, enabled = !state.busy) { Text("上传图片") }
-                TextButton(onClick = { choosingModel = true }, enabled = !state.busy) { Text("切换模型") }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                listOf("单数字", "数字串").forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = state.sequence == (index == 1),
+                        onClick = { model.mode(index == 1) },
+                        shape = SegmentedButtonDefaults.itemShape(index, 2),
+                        enabled = !state.busy
+                    ) { Text(label, maxLines = 1) }
+                }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                FilterChip(selected = !state.sequence, onClick = { model.mode(false) }, enabled = !state.busy, label = { Text("单数字") })
-                Spacer(Modifier.width(8.dp))
-                FilterChip(selected = state.sequence, onClick = { model.mode(true) }, enabled = !state.busy, label = { Text("数字串 · 1–8位留间隔") })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !state.busy,
+                    modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("上传图片", maxLines = 1) }
+                OutlinedButton(onClick = { choosingModel = true }, enabled = !state.busy,
+                    modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("切换模型", maxLines = 1) }
             }
             Box(Modifier.weight(1f)) {
                 RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->
                     val bytes = state.uploadedImage
-                    if (bytes == null) HandwritingPad(state.strokes, model::begin, model::move, model::end, model::cancelStroke, modifier)
+                    if (bytes == null) HandwritingPad(state.strokes, model::begin, model::move, model::end, model::cancelStroke, modifier, state.sequence)
                     else {
                         val bitmap = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
                         DisposableEffect(bitmap) { onDispose { bitmap.recycle() } }
-                        Image(bitmap.asImageBitmap(), "上传图片预览", modifier)
+                        val shape = MaterialTheme.shapes.large
+                        Image(bitmap.asImageBitmap(), "上传图片预览",
+                            modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+                            contentScale = ContentScale.Fit)
                     }
                 }
             }
@@ -74,11 +88,13 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
 fun RecognitionWorkspace(state: RecognitionState, onUndo: () -> Unit, onClear: () -> Unit,
                          onRecognize: () -> Unit, onRefreshModel: () -> Unit,
                          pad: @Composable (Modifier) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        val landscape = maxWidth >= 520.dp && maxWidth > maxHeight
-        val panelHeight = if (state.sequence) (maxHeight * .56f).coerceIn(280.dp, 360.dp).coerceAtMost(maxHeight * .65f)
-            else (maxHeight * .36f).coerceIn(180.dp, 224.dp)
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("recognition-workspace").padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val lensHeight = (maxWidth / 3).coerceAtMost(maxHeight * .25f)
+        val landscape = maxWidth >= 440.dp && maxWidth > maxHeight
+        val panelHeight = if (state.sequence) (maxHeight - 28.dp - 12.dp - 48.dp - 8.dp - lensHeight)
+            .coerceIn(0.dp, 390.dp)
+        else (maxHeight * .40f).coerceIn(186.dp, 252.dp).coerceAtMost(maxHeight * .53f)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             StatusLine(state)
             if (landscape) {
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -98,16 +114,19 @@ private fun DrawingArea(state: RecognitionState, onUndo: () -> Unit, onClear: ()
                         onRecognize: () -> Unit, modifier: Modifier, pad: @Composable (Modifier) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = minOf(maxWidth, maxHeight, 300.dp)
+            val side = minOf(maxWidth, maxHeight, 332.dp)
             pad(if (state.sequence) Modifier.width(maxWidth).height(minOf(maxHeight, maxWidth / 3)) else Modifier.size(side))
         }
         Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onUndo, enabled = state.strokes.isNotEmpty() && !state.drawing,
-                modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("撤销", maxLines = 1) }
-            OutlinedButton(onClick = onClear, enabled = state.strokes.isNotEmpty() || state.uploadedImage != null || state.busy, modifier = Modifier.weight(1f).fillMaxHeight(),
+            FilledTonalButton(onClick = onUndo, enabled = state.strokes.isNotEmpty() && !state.drawing,
+                modifier = Modifier.weight(1f).fillMaxHeight(), shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(horizontal = 8.dp)) { Text("撤销", maxLines = 1) }
+            FilledTonalButton(onClick = onClear, enabled = state.strokes.isNotEmpty() || state.uploadedImage != null || state.busy,
+                modifier = Modifier.weight(1f).fillMaxHeight(), shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (state.uploadedImage != null) "重新书写" else "清空", maxLines = 1) }
             Button(onClick = onRecognize, enabled = !state.busy && !state.drawing && (state.strokes.isNotEmpty() || state.uploadedImage != null),
-                modifier = Modifier.weight(1.2f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                modifier = Modifier.weight(1.45f).fillMaxHeight(), shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text(if (state.busy) "识别中…" else "开始识别", maxLines = 1)
             }
         }
@@ -120,10 +139,19 @@ private fun StatusLine(state: RecognitionState) {
     val text = state.error ?: if (state.busy) "正在请求真实模型，请稍候…"
         else if (state.result?.historySaved == false) "识别完成，但历史保存失败，请联系管理员查看后端日志。"
         else if (state.model == null && state.result == null) state.modelMessage
-        else "手写一个0–9数字 · 清空后即可重新书写"
-    Text(text, Modifier.fillMaxWidth().height(28.dp).clickable { details = true },
-        style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        else if (state.sequence) "单行写 1–8 位数字，各位留出间隔"
+        else "在画布上写一个 0–9 数字"
+    Surface(
+        onClick = { details = true },
+        modifier = Modifier.fillMaxWidth().height(28.dp),
+        shape = MaterialTheme.shapes.small,
+        color = if (state.error != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (state.error != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+            Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
     if (details) AlertDialog(onDismissRequest = { details = false }, title = { Text("识别提示") }, text = { Text(text) },
         confirmButton = { TextButton(onClick = { details = false }) { Text("知道了") } })
 }

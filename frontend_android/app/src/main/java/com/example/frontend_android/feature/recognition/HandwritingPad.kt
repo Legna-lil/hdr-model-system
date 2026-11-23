@@ -12,7 +12,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -25,15 +24,17 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun HandwritingPad(strokes: List<List<InkPoint>>, onBegin: (Float, Float) -> Unit,
                    onMove: (Float, Float) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit,
-                   modifier: Modifier = Modifier) {
+                   modifier: Modifier = Modifier, sequence: Boolean = false) {
     val begin by rememberUpdatedState(onBegin)
     val move by rememberUpdatedState(onMove)
     val end by rememberUpdatedState(onEnd)
     val cancel by rememberUpdatedState(onCancel)
-    Canvas(modifier.testTag("handwriting-pad").clip(RoundedCornerShape(16.dp))
-        .background(Color(0xFFFFFEF5))
-        .border(1.dp, Color(0xFFE0E2D8), RoundedCornerShape(16.dp))
-        .semantics { contentDescription = "手写画布，请用手指书写一个0到9数字" }
+    val shape = RoundedCornerShape(20.dp)
+    val ink = Color(0xFF261E37)
+    Canvas(modifier.testTag("handwriting-pad").clip(shape)
+        .background(Color(0xFFFFFCF4))
+        .border(1.dp, Color(0xFFD2C3EC), shape)
+        .semantics { contentDescription = if (sequence) "手写画布，单行写1到8位数字" else "手写画布，请用手指书写一个0到9数字" }
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -52,27 +53,26 @@ fun HandwritingPad(strokes: List<List<InkPoint>>, onBegin: (Float, Float) -> Uni
             }
         }) {
         // Display-only paper: InkRenderer still exports white background and ink only.
-        repeat(9) { index ->
-            drawRoundRect(Color(0xFFD8DAD0),
-                topLeft = Offset(size.width * (index + 1) / 10 - 4.dp.toPx(), 8.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(8.dp.toPx(), 7.dp.toPx()),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
-        }
-        repeat(7) { index ->
-            val y = size.height * (.19f + index * .11f)
-            drawLine(Color(0xFFDCDDD3), Offset(10.dp.toPx(), y), Offset(size.width - 10.dp.toPx(), y),
-                strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx())))
+        val grid = 20.dp.toPx()
+        val columns = (size.width / grid).toInt()
+        val rows = (size.height / grid).toInt()
+        val xInset = (size.width - (columns - 1) * grid) / 2
+        val yInset = (size.height - (rows - 1) * grid) / 2
+        repeat(rows) { row ->
+            repeat(columns) { column ->
+                drawCircle(Color(0xFFDDD0E4), .85.dp.toPx(), Offset(xInset + column * grid, yInset + row * grid))
+            }
         }
         val width = size.width * InkRenderer.WIDTH_RATIO
         strokes.forEach { points ->
             if (points.size == 1) {
-                drawCircle(Color.Black, width / 2, Offset(points[0].x * size.width, points[0].y * size.height))
+                drawCircle(ink, width / 2, Offset(points[0].x * size.width, points[0].y * size.height))
             } else if (points.isNotEmpty()) {
                 val path = Path().apply {
                     moveTo(points[0].x * size.width, points[0].y * size.height)
                     points.drop(1).forEach { lineTo(it.x * size.width, it.y * size.height) }
                 }
-                drawPath(path, Color.Black, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, ink, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
     }

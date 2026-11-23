@@ -1,11 +1,23 @@
 package com.example.frontend_android.feature.account
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.frontend_android.data.Session
@@ -19,8 +31,8 @@ fun AccountScreen(session: Session, state: AccountState, model: AccountViewModel
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         val user = session.user
         if (user == null) {
-            Section("欢迎使用 HDR") {
-                Text("登录后可使用真实模型识别，账号与PC端共用。")
+            AuthBanner()
+            Section("账号登录与注册") {
                 if (session.token != null) {
                     Notice("正在确认或暂时无法确认登录身份；检查服务后可重试，也可退出旧会话。")
                     OutlinedButton(onClick = model::restore, enabled = !state.busy) { Text("重新确认身份") }
@@ -30,12 +42,23 @@ fun AccountScreen(session: Session, state: AccountState, model: AccountViewModel
             }
         } else {
             Section("个人资料") {
-                Text(user.nickname ?: user.username, style = MaterialTheme.typography.headlineMedium)
-                Text("用户名：${user.username}")
-                Text("用户ID：${user.id}")
-                Text("角色：${if (user.role == "ADMIN") "管理员" else "普通用户"}")
-                OutlinedButton(onClick = model::restore, enabled = !state.busy) { Text("刷新个人信息") }
-                TextButton(onClick = model::logout) { Text("退出登录") }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            ConsoleIcon(ConsoleGlyph.Account, Modifier.size(24.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(user.nickname ?: user.username, style = MaterialTheme.typography.titleLarge)
+                        Text("${if (user.role == "ADMIN") "管理员" else "普通用户"} · ID ${user.id}",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Text("用户名：${user.username}", style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = model::restore, enabled = !state.busy) { Text("刷新个人信息") }
+                    TextButton(onClick = model::logout) { Text("退出登录") }
+                }
             }
             key(session.revision) {
                 PasswordForm(state.busy, model::changePassword)
@@ -43,7 +66,7 @@ fun AccountScreen(session: Session, state: AccountState, model: AccountViewModel
             }
         }
         Section("服务连接与设置") {
-            Text(state.connection, color = if (state.connected == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            Notice(state.connection, state.connected == false)
             Text("此检查仅确认Spring Boot健康状态；模型推理可用性以实际识别请求为准。", style = MaterialTheme.typography.bodySmall)
             if (state.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
             OutlinedButton(onClick = model::checkConnection, enabled = !state.checking) { Text("检查连接") }
@@ -52,18 +75,53 @@ fun AccountScreen(session: Session, state: AccountState, model: AccountViewModel
             Text("模拟器：http://10.0.2.2:8080\n真机：填写同一Wi-Fi下电脑的IP和8080端口。更换服务会退出登录。", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { model.saveServer(address) }, enabled = !state.busy && address.trim().trimEnd('/') != session.server) { Text("保存服务地址") }
         }
-        Text("HDR · 单数字识别\n识别由本地Python模型经Spring Boot提供，App不保存手写图片。", style = MaterialTheme.typography.bodySmall,
+        Text("识别由本地 Python 模型经 Spring Boot 提供。App 不保存手写图片。", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
+private fun AuthBanner() {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)
+            .background(Brush.linearGradient(listOf(Color(0xFF251840), Color(0xFF5B3FA1))))
+            .padding(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("手写数字识别", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFFFF8F2))
+            Text("登录后可使用真实模型。\n账号与 PC 端共用。", style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFEDE3FF))
+        }
+        Canvas(Modifier.size(76.dp).clip(MaterialTheme.shapes.large).background(Color(0x30FFFFFF))) {
+            val unit = size.width / 12
+            for (row in 1..10) for (column in 1..10) {
+                drawCircle(Color(0x50EDE3FF), unit * .10f, Offset(column * unit + unit / 2, row * unit + unit / 2))
+            }
+            val stroke = Path().apply {
+                moveTo(3.3f * unit, 4.1f * unit)
+                quadraticTo(6f * unit, 4f * unit, 8.7f * unit, 3.4f * unit)
+                quadraticTo(6.4f * unit, 6f * unit, 5.2f * unit, 9.2f * unit)
+            }
+            drawPath(stroke, Color(0xFFDDF5E9), style = Stroke(unit * .86f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
 private fun AuthForm(busy: Boolean, model: AccountViewModel) {
-    var register by remember { mutableStateOf(false) }
-    Row {
-        TextButton(onClick = { register = false; model.dismissMessage() }, enabled = !busy) { Text(if (!register) "● 登录" else "登录") }
-        TextButton(onClick = { register = true; model.dismissMessage() }, enabled = !busy) { Text(if (register) "● 注册" else "注册") }
+    var register by rememberSaveable { mutableStateOf(false) }
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        listOf("登录", "注册").forEachIndexed { index, label ->
+            SegmentedButton(
+                selected = register == (index == 1),
+                onClick = { register = index == 1; model.dismissMessage() },
+                shape = SegmentedButtonDefaults.itemShape(index, 2),
+                enabled = !busy
+            ) { Text(label) }
+        }
     }
     key(register) {
         var username by remember { mutableStateOf("") }
@@ -79,7 +137,8 @@ private fun AuthForm(busy: Boolean, model: AccountViewModel) {
         }
         Button(onClick = {
             if (register) model.register(username, password, nickname, confirmation) else model.login(username, password)
-        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (register) "创建账号" else "登录") }
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = MaterialTheme.shapes.medium) { Text(if (register) "创建账号" else "登录") }
     }
 }
 
