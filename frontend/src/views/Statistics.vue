@@ -7,6 +7,7 @@ import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
 import AppIcon from '../components/AppIcon.vue'
 import DataChart from '../components/DataChart.vue'
+import LazySelect from '../components/LazySelect.vue'
 import { createHistoryLoader, createModelNameLookup, formatHistoryTime } from '../utils/recognition-history.js'
 
 const isAdmin = computed(() => auth.user.value?.role === 'ADMIN')
@@ -33,6 +34,9 @@ const historyError = ref('')
 const clearing = ref(false)
 const filters = ref({ model: '', clientType: '', success: '' })
 const filterModels = ref([])
+const filterGroups = computed(() => [{
+  options: filterModels.value.map(id => ({ value: id, label: modelName.value(id) })),
+}])
 const ownHistoryTotal = ref(null)
 const filterLoading = ref(false)
 const filterError = ref('')
@@ -208,9 +212,7 @@ const current = computed(() => sections.value.find(item => item.key === active.v
             <el-button type="danger" plain :loading="clearing" :disabled="filterLoading || clearing || ownHistoryTotal === 0" @click="clearHistory">清除全部历史</el-button>
           </div>
           <div class="history-filters">
-            <el-select v-model="filters.model" clearable aria-label="按模型筛选" placeholder="全部模型" :loading="filterLoading" :disabled="!!filterError" @change="applyFilters">
-              <el-option v-for="id in filterModels" :key="id" :value="id" :label="modelName(id)" />
-            </el-select>
+            <LazySelect v-model="filters.model" clearable aria-label="按模型筛选" placeholder="全部模型" :loading="filterLoading" :disabled="!!filterError" :groups="filterGroups" @change="applyFilters" />
             <el-select v-model="filters.clientType" clearable aria-label="按来源筛选" placeholder="全部来源" @change="applyFilters">
               <el-option label="网页" value="WEB" />
               <el-option label="安卓" value="ANDROID" />

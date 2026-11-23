@@ -26,7 +26,8 @@ class TrainingJobApiTests extends AuthenticatedApiTest {
         python.createContext("/training/jobs", exchange -> {
             String payload=new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8);
             if(exchange.getRequestMethod().equals("POST") && !payload.isEmpty()) {
-                body.set(payload); owner.set(((Number)JsonPath.read(payload,"$.ownerId")).longValue());
+                body.set(payload);
+                try { owner.set(((Number)JsonPath.read(payload,"$.ownerId")).longValue()); } catch(Exception ignored) { /* snapshot body */ }
             }
             String row="{\"id\":\""+ID+"\",\"ownerId\":"+owner.get()+",\"ownerName\":\"fixture\",\"status\":\"RUNNING\",\"name\":\"fixture\",\"progress\":0,\"metrics\":[],\"logs\":[]}";
             String result=exchange.getRequestURI().getPath().equals("/training/jobs") && exchange.getRequestMethod().equals("GET") ? "["+row+"]" : row;
@@ -64,6 +65,25 @@ class TrainingJobApiTests extends AuthenticatedApiTest {
         assertThat(send("/"+ID+"/cancel",token,"{}").statusCode()).isEqualTo(200);
         try {upstream.set(409);assertThat(send("",token,"{}").statusCode()).isEqualTo(409);}
         finally{upstream.set(200);}
+    }
+    @Test void acceptsBlankBaseModelIdAndValidatesVisibleBaseModel() throws Exception {
+        String parameters = "{\"datasetId\":\"mnist\",\"modelType\":\"lenet\",\"epochs\":1,\"batchSize\":64,\"learningRate\":0.001,\"optimizer\":\"adam\",\"scheduler\":\"none\",\"seed\":42,\"modelName\":\"lenet-emnist-testpause\",\"baseModelId\":\"\"}";
+        assertThat(send("",token,parameters).statusCode()).isEqualTo(202);
+        String visible = parameters.replace("\"baseModelId\":\"\"", "\"baseModelId\":\"model-" + ID + "\"");
+        assertThat(send("",token,visible).statusCode()).isEqualTo(202);
+        String unknown = parameters.replace("\"baseModelId\":\"\"", "\"baseModelId\":\"model-missing\"");
+        assertThat(send("",token,unknown).statusCode()).isEqualTo(400);
+    }
+    @Test void savesSnapshotAndValidatesSource() throws Exception {
+        assertThat(send("/"+ID+"/snapshots",token,"{\"source\":\"best\"}").statusCode()).isEqualTo(201);
+        assertThat(send("/"+ID+"/snapshots",token,"{\"source\":\"current\"}").statusCode()).isEqualTo(201);
+        assertThat(send("/"+ID+"/snapshots",token,"{\"source\":\"latest\"}").statusCode()).isEqualTo(400);
+    }
+    @Test void deletesSnapshotModelThroughPython() throws Exception {
+        String snapshotId = "model-" + ID + "-snap1";
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/models/" + snapshotId))
+            .DELETE().header("Authorization", "Bearer " + token);
+        assertThat(HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
     }
     @Test void requiresLoginAndRestrictsOtherUsersJobs() throws Exception {
         String username="training_"+System.nanoTime();

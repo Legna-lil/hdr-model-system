@@ -16,9 +16,12 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class TrainingService {
     private final RestClient client;
+    private final ExperimentService experiments;
     public TrainingService(@Value("${model-service.base-url}") String baseUrl,
                            @Value("${model-service.connect-timeout-ms:2000}") int connectTimeout,
-                           @Value("${model-service.read-timeout-ms:10000}") int readTimeout) {
+                           @Value("${model-service.read-timeout-ms:10000}") int readTimeout,
+                           ExperimentService experiments) {
+        this.experiments = experiments;
         var http=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofMillis(connectTimeout)).build();
         var factory=new JdkClientHttpRequestFactory(http); factory.setReadTimeout(Duration.ofMillis(readTimeout));
         client=RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
@@ -48,7 +51,7 @@ public class TrainingService {
     }
     private void authorize(Job job, AuthUserInfo user) {
         if(!"ADMIN".equals(user.role()) && !Objects.equals(job.ownerId(),user.id()))
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能访问或取消自己的训练任务");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能操作自己的训练任务");
     }
     public List<Job> list(AuthUserInfo user) {
         return Arrays.stream(execute(()->client.get().uri("/training/jobs").retrieve().body(Job[].class)))
@@ -60,6 +63,14 @@ public class TrainingService {
         authorize(job,user); return job;
     }
     public Job create(Map<String,Object> parameters,AuthUserInfo user) {
+        Object base=parameters.get("baseModelId");
+        if(base instanceof String text && text.isBlank()) base=null;
+        if(base!=null){
+            if(!(base instanceof String id))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"基础模型 ID 不合法");
+            boolean visible=experiments.models(user).stream().anyMatch(model->id.equals(model.id()));
+            if(!visible) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"基础模型不存在或无权使用");
+        }
         Job job=execute(()->client.post().uri("/training/jobs").body(Map.of("parameters",parameters,"ownerId",user.id(),"ownerName",user.username())).retrieve().body(Job.class));
         if(!Objects.equals(job.ownerId(),user.id()) || job.id()==null)
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Python 返回的任务身份不一致");
@@ -68,5 +79,19 @@ public class TrainingService {
     public Job cancel(String id,AuthUserInfo user) {
         get(id,user);
         return execute(()->client.post().uri("/training/jobs/"+id+"/cancel").retrieve().body(Job.class));
+    }
+    public Job pause(String id,AuthUserInfo user) {
+        get(id,user);
+        return execute(()->client.post().uri("/training/jobs/"+id+"/pause").retrieve().body(Job.class));
+    }
+    public Job resume(String id,AuthUserInfo user) {
+        get(id,user);
+        return execute(()->client.post().uri("/training/jobs/"+id+"/resume").retrieve().body(Job.class));
+    }
+    public Map<String,Object> snapshot(String id,String source,AuthUserInfo user) {
+        get(id,user);
+        if(!"best".equals(source) && !"current".equals(source))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"权重来源必须是 best 或 current");
+        return execute(()->client.post().uri("/training/jobs/"+id+"/snapshots").body(Map.of("source",source)).retrieve().body(Map.class));
     }
 }

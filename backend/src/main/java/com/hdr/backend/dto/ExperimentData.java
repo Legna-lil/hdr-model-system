@@ -17,7 +17,8 @@ public final class ExperimentData {
                        List<Weight> weightsMetadata, Long ownerId) {}
     public record Model(String id, String name, String architecture, String version, String trainedAt,
                         Double accuracy, Integer bestEpoch, String experimentId, String weightType,
-                        String metricSource, boolean active, List<Weight> weights, Long ownerId, String datasetId) {}
+                        String metricSource, boolean active, List<Weight> weights, Long ownerId, String datasetId,
+                        String defaultWeight, Boolean snapshot, String snapshotSource, String jobId) {}
     public record Dashboard(int modelCount, long activeModels, int trainingTasks, Double bestAccuracy,
                             Integer bestEpoch, List<Task> recentTasks) {}
 }

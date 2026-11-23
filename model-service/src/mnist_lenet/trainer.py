@@ -18,6 +18,10 @@ class TrainingCancelled(Exception):
     """Cooperative cancellation checked between batches."""
 
 
+class TrainingPaused(Exception):
+    """Cooperative pause; raised between epochs after the last checkpoint is saved."""
+
+
 def check_cancelled(stop_requested):
     if stop_requested and stop_requested():
         raise TrainingCancelled()
@@ -98,13 +102,16 @@ class Trainer:
     # ---------- training ----------
     def fit(self, model, train_loader, test_loader,
             criterion: nn.Module | None = None,
-            resume_from: str | Path | None = None, on_epoch=None, stop_requested=None):
+            resume_from: str | Path | None = None, on_epoch=None, stop_requested=None,
+            pause_requested=None):
         model = model.to(self.device)
         criterion = criterion or nn.CrossEntropyLoss()
         optimizer = self._build_optimizer(model)
         scheduler = self._build_scheduler(optimizer)
 
         start_epoch = 1
+        start_batch = 0
+        partial = None
         best_acc = 0.0
         history = {"epoch": [], "train_loss": [], "train_acc": [],
                    "test_loss": [], "test_acc": [], "lr": []}
@@ -115,17 +122,40 @@ class Trainer:
             optimizer.load_state_dict(state["optimizer"])
             if scheduler and state.get("scheduler"):
                 scheduler.load_state_dict(state["scheduler"])
-            start_epoch = state["epoch"] + 1
             best_acc = state.get("best_acc", 0.0)
             history = state.get("history", history)
-            self.logger.info(f"resume from {resume_from} @ epoch {start_epoch - 1}")
+            if "batch" in state:
+                # Mid-epoch pause: continue the same epoch from this batch.
+                start_epoch = state["epoch"]
+                start_batch = state["batch"]
+                partial = state.get("partial")
+                self.logger.info(f"resume from {resume_from} @ epoch {start_epoch} batch {start_batch}")
+            else:
+                start_epoch = state["epoch"] + 1
+                self.logger.info(f"resume from {resume_from} @ epoch {start_epoch - 1}")
 
         epochs = self.cfg["training"]["epochs"]
         for epoch in range(start_epoch, epochs + 1):
             check_cancelled(stop_requested)
+            # Deterministic shuffle per epoch, so a paused epoch can be skipped
+            # back to the exact batch where it stopped.
+            seed = int(self.cfg["experiment"]["seed"]) + epoch
+            sampler = getattr(train_loader, "sampler", None)
+            if sampler is not None and hasattr(sampler, "generator"):
+                sampler.generator = torch.Generator().manual_seed(seed)
+            elif hasattr(train_loader, "generator"):
+                train_loader.generator = torch.Generator().manual_seed(seed)
             t0 = time.time()
-            train_loss, train_acc = self._train_one_epoch(
-                model, train_loader, criterion, optimizer, stop_requested)
+            pause_state = {}
+            try:
+                train_loss, train_acc = self._train_one_epoch(
+                    model, train_loader, criterion, optimizer, stop_requested, pause_requested,
+                    start_batch=start_batch if epoch == start_epoch else 0,
+                    partial=partial if epoch == start_epoch else None,
+                    pause_state=pause_state)
+            except TrainingPaused:
+                self._save_pause_ckpt(model, optimizer, scheduler, epoch, best_acc, history, pause_state)
+                raise
             test_loss, test_acc = evaluate_model(
                 model, test_loader, criterion, self.device, stop_requested=stop_requested)
 
@@ -166,13 +196,24 @@ class Trainer:
         self.logger.info(f"done. best test acc = {best_acc:.2f}%")
         return model, history
 
-    def _train_one_epoch(self, model, loader, criterion, optimizer, stop_requested=None):
+    def _train_one_epoch(self, model, loader, criterion, optimizer, stop_requested=None,
+                         pause_requested=None, start_batch=0, partial=None, pause_state=None):
         model.train()
         total = correct = 0
         running = 0.0
+        if partial:
+            running = float(partial.get("loss", 0.0))
+            correct = int(partial.get("correct", 0))
+            total = int(partial.get("total", 0))
         pbar = tqdm(loader, desc="train", leave=False)
-        for images, labels in pbar:
+        for index, (images, labels) in enumerate(pbar):
+            if index < start_batch:
+                continue
             check_cancelled(stop_requested)
+            if pause_requested and pause_requested():
+                if pause_state is not None:
+                    pause_state.update(batch=index, loss=running, correct=correct, total=total)
+                raise TrainingPaused()
             images, labels = images.to(self.device), labels.to(self.device)
             outputs = model(images)
             loss = criterion(outputs, labels)
@@ -187,6 +228,23 @@ class Trainer:
             pbar.set_postfix(loss=f"{running/total:.4f}",
                              acc=f"{100*correct/total:.2f}%")
         return running / total, 100.0 * correct / total
+
+    def _save_pause_ckpt(self, model, optimizer, scheduler, epoch, best_acc, history, pause_state):
+        batch = int(pause_state.get("batch", 0))
+        torch.save({
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict() if scheduler else None,
+            "epoch": epoch,
+            "batch": batch,
+            "best_acc": best_acc,
+            "history": history,
+            "partial": {"loss": float(pause_state.get("loss", 0.0)),
+                        "correct": int(pause_state.get("correct", 0)),
+                        "total": int(pause_state.get("total", 0))},
+        }, str(self.ckpt_dir / "pause.pth"))
+        self._save_history(history)
+        self.logger.info(f"paused @ epoch {epoch} batch {batch}; pause.pth saved")
 
     # ---------- misc ----------
     @staticmethod

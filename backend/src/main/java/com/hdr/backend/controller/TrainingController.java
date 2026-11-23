@@ -17,4 +17,7 @@ public class TrainingController {
     @GetMapping("/{id}") public ApiResponse<?> get(@PathVariable String id,@RequestAttribute("authUser") AuthUserInfo user){return real(training.get(id,user));}
     @PostMapping public ResponseEntity<?> create(@RequestBody Map<String,Object> parameters,@RequestAttribute("authUser") AuthUserInfo user){return ResponseEntity.accepted().body(real(training.create(parameters,user)));}
     @PostMapping("/{id}/cancel") public ApiResponse<?> cancel(@PathVariable String id,@RequestAttribute("authUser") AuthUserInfo user){return real(training.cancel(id,user));}
+    @PostMapping("/{id}/pause") public ApiResponse<?> pause(@PathVariable String id,@RequestAttribute("authUser") AuthUserInfo user){return real(training.pause(id,user));}
+    @PostMapping("/{id}/resume") public ApiResponse<?> resume(@PathVariable String id,@RequestAttribute("authUser") AuthUserInfo user){return real(training.resume(id,user));}
+    @PostMapping("/{id}/snapshots") public ResponseEntity<?> snapshot(@PathVariable String id,@RequestBody(required=false) Map<String,String> body,@RequestAttribute("authUser") AuthUserInfo user){return ResponseEntity.status(201).body(new ApiResponse<>(201,"已存储权重快照",false,training.snapshot(id,body==null?null:body.get("source"),user)));}
 }

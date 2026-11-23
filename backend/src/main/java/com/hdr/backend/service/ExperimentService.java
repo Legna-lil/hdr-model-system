@@ -64,7 +64,7 @@ public class ExperimentService {
     public List<Model> models(AuthUserInfo user) {
         String current = selections.current(user.id());
         return Arrays.stream(fetch("/models", Model[].class)).filter(model -> visible(model.ownerId(),user))
-            .map(m -> new Model(m.id(),m.name(),m.architecture(),m.version(),m.trainedAt(),m.accuracy(),m.bestEpoch(),m.experimentId(),m.weightType(),m.metricSource(),m.id().equals(current),m.weights(),m.ownerId(),m.datasetId())).toList();
+            .map(m -> new Model(m.id(),m.name(),m.architecture(),m.version(),m.trainedAt(),m.accuracy(),m.bestEpoch(),m.experimentId(),m.weightType(),m.metricSource(),m.id().equals(current),m.weights(),m.ownerId(),m.datasetId(),m.defaultWeight(),m.snapshot(),m.snapshotSource(),m.jobId())).toList();
     }
 
     public synchronized void selectModel(String id, AuthUserInfo user) {
@@ -77,9 +77,31 @@ public class ExperimentService {
         selections.select(user.id(),model);
     }
 
+    private static final java.util.regex.Pattern SNAPSHOT_MODEL =
+        java.util.regex.Pattern.compile("model-(train_[0-9a-f]{32})-(snap\\d+)");
+
     public synchronized void deleteModel(String id, AuthUserInfo user) {
         if (!"ADMIN".equals(user.role())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅管理员可以删除模型");
+        var snapshot = SNAPSHOT_MODEL.matcher(id);
+        if (snapshot.matches()) {
+            deleteSnapshot(snapshot.group(1), snapshot.group(2), id);
+            return;
+        }
         deletion.delete(id);
+    }
+
+    private void deleteSnapshot(String jobId, String snapshotId, String modelId) {
+        try {
+            client.delete().uri("/training/jobs/" + jobId + "/snapshots/" + snapshotId).retrieve().body(Map.class);
+        } catch (RestClientResponseException error) {
+            int code = error.getStatusCode().value();
+            if (code == 404) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "权重快照不存在");
+            if (code == 409) throw new ResponseStatusException(HttpStatus.CONFLICT, "权重快照暂时不能删除");
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Python 快照删除失败，请检查模型服务日志");
+        } catch (ResourceAccessException error) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "无法连接 Python 服务，请确认 8000 服务已启动");
+        }
+        selections.revoke(modelId);
     }
 
     public Task task(String id, AuthUserInfo user) {

@@ -12,6 +12,7 @@
 
 | 日期 | 任务 | 记录 |
 | --- | --- | --- |
+| 2026-11-23 | 在线训练暂停/断点恢复与基于已有模型的微调 | [training-pause-resume](2026-11-23-training-pause-resume-finetune.md) |
 | 2026-11-17 | 数字串识别、平均置信度、真实统计与界面调整 | [number-sequence](2026-11-17-number-sequence.md) |
 | 2026-11-11 | 识别历史落库与查询 | [recognition-history](2026-11-11-recognition-history.md) |
 | 2026-11-08 | 中期答辩 PPT 改为浅蓝配色（仅视觉风格） | [midterm-deck-restyle](2026-11-08-midterm-deck-restyle.md) |

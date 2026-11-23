@@ -6,6 +6,7 @@ import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
+import LazySelect from '../components/LazySelect.vue'
 import { validateUpload, imagePlacement } from '../utils/image-upload.js'
 
 const canvas = ref(null)
@@ -28,6 +29,12 @@ async function changeMode() {
   clear()
 }
 const { data: models, loading: modelsLoading, error: modelsError, reload: reloadModels } = useRemote(api.models)
+const modelGroups = computed(() => [{
+  options: (models.value || []).map(model => ({
+    value: model.id,
+    label: `${model.name}${model.active ? '（当前）' : ''}`,
+  })),
+}])
 const currentModel = computed(() => models.value?.find(model => model.active))
 const selectedModel = ref('')
 const switching = ref(false)
@@ -191,9 +198,7 @@ onBeforeUnmount(invalidate)
           </div>
         </div>
         <div class="model-controls">
-          <el-select v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" :loading="modelsLoading" :disabled="switching || loading || importing">
-            <el-option v-for="model in models || []" :key="model.id" :value="model.id" :label="`${model.name}${model.active ? '（当前）' : ''}`" />
-          </el-select>
+          <LazySelect v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" :loading="modelsLoading" :disabled="switching || loading || importing" :groups="modelGroups" />
           <el-button :loading="switching" :disabled="modelsLoading || !!modelsError || loading || importing || !selectedModel || selectedModel === currentModel?.id" @click="switchModel">切换模型</el-button>
           <el-button :disabled="switching || modelsLoading" aria-label="刷新模型" title="刷新模型" @click="reloadModels"><AppIcon name="refresh" :size="17" /></el-button>
         </div>

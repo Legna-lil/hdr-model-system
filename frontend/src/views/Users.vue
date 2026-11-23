@@ -7,6 +7,7 @@ import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
+import { formatBeijingTime } from '../utils/time.js'
 
 const search = ref('')
 const { data, loading, error, reload } = useRemote(() => api.users(search.value))
@@ -78,7 +79,7 @@ async function deactivate(row) {
                     {{ row.status === 1 ? '启用' : '停用' }}
                   </span>
                 </td>
-                <td class="mono">{{ row.createdAt }}</td>
+                <td class="mono">{{ formatBeijingTime(row.createdAt) }}</td>
                 <td style="text-align: right">
                   <el-button
                     v-if="row.role === 'USER'"

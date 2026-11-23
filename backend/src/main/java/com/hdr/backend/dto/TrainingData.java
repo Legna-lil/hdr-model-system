@@ -7,10 +7,13 @@ import com.hdr.backend.dto.ExperimentData.EpochMetric;
 public final class TrainingData {
     private TrainingData() {}
     public record Parameters(String datasetId, String modelType, Integer epochs, Integer batchSize,
-                             Double learningRate, String optimizer, String scheduler, Long seed, String experimentName, String modelName) {}
+                             Double learningRate, String optimizer, String scheduler, Long seed, String experimentName,
+                             String modelName, String baseModelId) {}
+    public record Snapshot(String id, String source, Integer epoch, Double accuracy, String file, Long sizeBytes, String createdAt) {}
     public record Job(String id, String name, Long ownerId, String ownerName, String status,
-                      String createdAt, String updatedAt, String startedAt, String finishedAt,
+                      String createdAt, String updatedAt, String startedAt, String finishedAt, String pausedAt,
                       Parameters parameters, Map<String,Object> config, String datasetName,
                       List<EpochMetric> metrics, Integer progress, Integer epochCount, Double bestAccuracy,
-                      Integer bestEpoch, String error, List<String> logs) {}
+                      Integer bestEpoch, String error, List<String> logs, Map<String,Object> baseModel,
+                      List<Snapshot> snapshots) {}
 }

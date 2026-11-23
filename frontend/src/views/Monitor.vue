@@ -2,13 +2,15 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
-import { api, cancelTrainingJob, getTrainingJobs } from '../api'
+import { api, cancelTrainingJob, createTrainingSnapshot, getTrainingJobs, pauseTrainingJob, resumeTrainingJob } from '../api'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
 import Stamp from '../components/Stamp.vue'
 import SourceMark from '../components/SourceMark.vue'
 import DataChart from '../components/DataChart.vue'
 import AppIcon from '../components/AppIcon.vue'
+import LazySelect from '../components/LazySelect.vue'
+import { formatBeijingTime } from '../utils/time.js'
 
 const route = useRoute()
 const jobsRemote = useRemote(getTrainingJobs)
@@ -16,6 +18,11 @@ const tasksRemote = useRemote(api.tasks)
 const selection = ref('')
 const tab = ref('curves')
 const cancelling = ref(false)
+const pausing = ref(false)
+const resuming = ref(false)
+const snapshotDialog = ref(false)
+const snapshotSource = ref('best')
+const savingSnapshot = ref(false)
 const taskDetail = ref(null)
 const taskLoading = ref(false)
 const taskError = ref('')
@@ -35,8 +42,16 @@ const detail = computed(() => {
   return taskDetail.value
 })
 
-const statusNames = { QUEUED: '排队中', RUNNING: '运行中', CANCELLING: '取消中', CANCELLED: '已取消', SUCCEEDED: '已完成', FAILED: '失败' }
-const activeStatuses = ['QUEUED', 'RUNNING', 'CANCELLING']
+const statusNames = { QUEUED: '排队中', RUNNING: '运行中', PAUSING: '暂停中', PAUSED: '已暂停', CANCELLING: '取消中', CANCELLED: '已取消', SUCCEEDED: '已完成', FAILED: '失败' }
+const taskGroups = computed(() => [
+  jobs.value.length
+    ? { label: '在线任务', options: jobs.value.map(job => ({ value: 'job:' + job.id, label: job.name + ' · ' + (statusNames[job.status] || job.status) })) }
+    : null,
+  tasks.value.length
+    ? { label: '历史实验', options: tasks.value.map(task => ({ value: 'task:' + task.id, label: task.name })) }
+    : null,
+].filter(Boolean))
+const activeStatuses = ['QUEUED', 'RUNNING', 'CANCELLING', 'PAUSING']
 const statusText = computed(() => {
   if (!detail.value) return ''
   if (isJob.value) return statusNames[detail.value.status] || detail.value.status
@@ -45,9 +60,12 @@ const statusText = computed(() => {
 const stampState = computed(() => {
   if (!detail.value) return 'idle'
   if (!isJob.value) return 'done'
-  return ({ RUNNING: 'running', SUCCEEDED: 'done', FAILED: 'failed', CANCELLED: 'cancelled', QUEUED: 'queued' })[detail.value.status] || 'idle'
+  return ({ RUNNING: 'running', PAUSING: 'queued', PAUSED: 'queued', SUCCEEDED: 'done', FAILED: 'failed', CANCELLED: 'cancelled', QUEUED: 'queued' })[detail.value.status] || 'idle'
 })
 const isActive = computed(() => isJob.value && activeStatuses.includes(detail.value?.status))
+const isPaused = computed(() => isJob.value && detail.value?.status === 'PAUSED')
+const canOperate = computed(() => isJob.value && (isActive.value || isPaused.value))
+const canSnapshot = computed(() => isJob.value && ['RUNNING', 'PAUSING', 'PAUSED'].includes(detail.value?.status))
 
 const totalEpochs = computed(() => {
   if (!detail.value) return 0
@@ -61,6 +79,7 @@ const stripCells = computed(() => {
   const done = total <= 60 ? doneEpochs.value : Math.round((doneEpochs.value / total) * limit)
   return Array.from({ length: limit }, (_, index) => {
     if (index < done) return 'done'
+    if (index === done && isPaused.value) return 'paused'
     if (index === done && isActive.value) return 'current'
     return ''
   })
@@ -147,20 +166,74 @@ async function refresh() {
 async function cancel() {
   if (cancelling.value || !detail.value) return
   try {
-    await ElMessageBox.confirm('取消在当前批次结束后生效，已完成的轮次会保留。确定取消这次训练？', '取消训练', {
-      confirmButtonText: '确认取消', cancelButtonText: '继续训练', type: 'warning', confirmButtonClass: 'el-button--danger',
-    })
+    await ElMessageBox.confirm(
+      isPaused.value
+        ? '取消后这次训练会结束，已完成的轮次保留，但不能再恢复。确定取消？'
+        : '取消在当前批次结束后生效，已完成的轮次会保留。确定取消这次训练？',
+      isPaused.value ? '取消已暂停的训练' : '取消训练',
+      { confirmButtonText: '确认取消', cancelButtonText: '继续训练', type: 'warning', confirmButtonClass: 'el-button--danger' },
+    )
   } catch { return }
   cancelling.value = true
   try {
     await cancelTrainingJob(detail.value.id)
-    ElMessage.info('已请求取消，等待当前批次结束')
+    ElMessage.info(isPaused.value ? '训练已取消' : '已请求取消，等待当前批次结束')
     await jobsRemote.reload()
     schedulePoll()
   } catch (err) {
     ElMessage.error(err.message)
   } finally {
     cancelling.value = false
+  }
+}
+
+async function pause() {
+  if (pausing.value || !detail.value) return
+  pausing.value = true
+  try {
+    await pauseTrainingJob(detail.value.id)
+    ElMessage.info('已请求暂停，当前批次结束后立即停止')
+    await jobsRemote.reload()
+    schedulePoll()
+  } catch (err) {
+    ElMessage.error(err.message)
+  } finally {
+    pausing.value = false
+  }
+}
+
+async function resume() {
+  if (resuming.value || !detail.value) return
+  resuming.value = true
+  try {
+    await resumeTrainingJob(detail.value.id)
+    ElMessage.success('已从断点恢复训练')
+    await jobsRemote.reload()
+    schedulePoll()
+  } catch (err) {
+    ElMessage.error(err.message)
+  } finally {
+    resuming.value = false
+  }
+}
+
+function openSnapshot() {
+  snapshotSource.value = detail.value?.bestEpoch ? 'best' : 'current'
+  snapshotDialog.value = true
+}
+
+async function saveSnapshot() {
+  if (savingSnapshot.value || !detail.value) return
+  savingSnapshot.value = true
+  try {
+    await createTrainingSnapshot(detail.value.id, snapshotSource.value)
+    ElMessage.success('权重快照已存储，可在模型管理查看')
+    snapshotDialog.value = false
+    await jobsRemote.reload()
+  } catch (err) {
+    ElMessage.error(err.message)
+  } finally {
+    savingSnapshot.value = false
   }
 }
 
@@ -178,21 +251,14 @@ onBeforeUnmount(() => {
   <div class="page-body">
     <div class="page-toolbar">
       <span class="toolbar-note">在线任务每 2 秒刷新；历史实验只读</span>
-      <el-select
+      <LazySelect
         :model-value="selection"
         class="task-select"
         placeholder="选择任务"
-        filterable
         :disabled="!jobs.length && !tasks.length"
+        :groups="taskGroups"
         @update:model-value="select"
-      >
-        <el-option-group v-if="jobs.length" label="在线任务">
-          <el-option v-for="job in jobs" :key="'job:' + job.id" :value="'job:' + job.id" :label="job.name + ' · ' + (statusNames[job.status] || job.status)" />
-        </el-option-group>
-        <el-option-group v-if="tasks.length" label="历史实验">
-          <el-option v-for="task in tasks" :key="'task:' + task.id" :value="'task:' + task.id" :label="task.name" />
-        </el-option-group>
-      </el-select>
+      />
       <el-button :loading="loading" @click="refresh">
         <AppIcon name="refresh" :size="15" />
       </el-button>
@@ -219,12 +285,18 @@ onBeforeUnmount(() => {
               <p class="record-sub mono">
                 {{ isJob ? '任务 ' + detail.id : '实验 ' + (detail.id || '—') }}
                 <template v-if="isJob && detail.ownerName"> · 提交者 {{ detail.ownerName }}</template>
-                <template v-if="isJob && detail.updatedAt"> · 更新 {{ detail.updatedAt }}</template>
+                <template v-if="isJob && detail.updatedAt"> · 更新 {{ formatBeijingTime(detail.updatedAt) }}</template>
               </p>
             </div>
             <div class="record-tools">
               <Stamp :state="stampState" :text="statusText" />
-              <el-button v-if="isActive" size="small" :loading="cancelling" @click="cancel">取消训练</el-button>
+              <template v-if="isJob">
+                <el-button v-if="detail.status === 'RUNNING'" size="small" :loading="pausing" @click="pause">暂停训练</el-button>
+                <el-button v-else-if="detail.status === 'PAUSING'" size="small" disabled>暂停中…</el-button>
+                <el-button v-else-if="detail.status === 'PAUSED'" size="small" type="primary" :loading="resuming" @click="resume">恢复训练</el-button>
+                <el-button v-if="canSnapshot && detail.epochCount" size="small" @click="openSnapshot">存权重</el-button>
+                <el-button v-if="canOperate" size="small" :loading="cancelling" @click="cancel">取消训练</el-button>
+              </template>
             </div>
           </div>
 
@@ -252,7 +324,17 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="isJob">
                 <dt>开始 / 结束</dt>
-                <dd class="mono">{{ display(detail.startedAt) }} → {{ display(detail.finishedAt) }}</dd>
+                <dd class="mono">{{ formatBeijingTime(detail.startedAt) }} → {{ formatBeijingTime(detail.finishedAt) }}</dd>
+              </div>
+              <div v-if="isJob">
+                <dt>训练起点</dt>
+                <dd>{{ detail.baseModel?.name
+                  ? '基于 ' + detail.baseModel.name + (detail.baseModel.datasetId ? '（' + detail.baseModel.datasetId + '）' : '') + ' 微调'
+                  : '从零开始' }}</dd>
+              </div>
+              <div v-if="isJob && detail.pausedAt">
+                <dt>暂停于</dt>
+                <dd class="mono">{{ formatBeijingTime(detail.pausedAt) }}</dd>
               </div>
             </dl>
 
@@ -261,11 +343,22 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="stripCells.length" class="epoch-legend">
               <span>Epoch 格带 <b>{{ doneEpochs }} / {{ totalEpochs }}</b></span>
-              <span v-if="isActive">运行中 · {{ detail.progress ?? 0 }}%</span>
-              <span v-else>{{ isJob ? '任务结束于 ' + display(detail.finishedAt) : '历史实验只读' }}</span>
+              <span v-if="detail.status === 'PAUSING'">暂停中 · 当前批次结束后停止</span>
+              <span v-else-if="isPaused">已暂停 · 恢复后从第 {{ doneEpochs + 1 }} 轮继续</span>
+              <span v-else-if="isActive">运行中 · {{ detail.progress ?? 0 }}%</span>
+              <span v-else>{{ isJob ? '任务结束于 ' + formatBeijingTime(detail.finishedAt) : '历史实验只读' }}</span>
             </div>
 
-            <div v-if="detail.error" class="notice" style="margin-top: 14px">
+            <div v-if="detail.snapshots?.length" class="snapshots">
+              <span class="snapshots-label">权重快照</span>
+              <span v-for="snap in detail.snapshots" :key="snap.id" class="snapshots-item" :title="snap.file + ' · ' + formatBeijingTime(snap.createdAt)">
+                <span class="mono">E{{ snap.epoch }}</span>
+                <span>{{ snap.source === 'best' ? '最佳' : '当前' }}</span>
+                <span v-if="snap.accuracy != null" class="muted mono">{{ snap.accuracy.toFixed(2) }}%</span>
+              </span>
+            </div>
+
+            <div v-if="detail.error && detail.status === 'FAILED'" class="notice" style="margin-top: 14px">
               <span class="notice-mark" />
               <div><b>任务失败</b><p class="muted" style="margin-top: 2px">{{ detail.error }}</p></div>
             </div>
@@ -338,6 +431,22 @@ onBeforeUnmount(() => {
         <div v-else-if="taskLoading" class="loading-line" />
       </div>
     </RemoteState>
+
+    <el-dialog v-model="snapshotDialog" title="存储当前权重" width="440px" append-to-body>
+      <p class="muted" style="margin-bottom: 14px">
+        不需要暂停训练。快照写入本次实验目录，训练照常继续，并会出现在模型页的权重文件里。
+      </p>
+      <el-radio-group v-model="snapshotSource" class="snapshot-options">
+        <el-radio value="best" :disabled="!detail?.bestEpoch">
+          当前最佳 · E{{ display(detail?.bestEpoch) }} · {{ acc(detail?.bestAccuracy) }}
+        </el-radio>
+        <el-radio value="current">当前权重 · 最近第 {{ display(detail?.epochCount) }} 轮</el-radio>
+      </el-radio-group>
+      <template #footer>
+        <el-button @click="snapshotDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingSnapshot" @click="saveSnapshot">存储</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -348,6 +457,11 @@ onBeforeUnmount(() => {
 
 .tab-view > .split {
   margin: 0;
+}
+
+.snapshot-options {
+  display: grid;
+  gap: 10px;
 }
 
 @media (max-width: 720px) {

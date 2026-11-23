@@ -24,6 +24,7 @@ WEIGHTS = (("best_model.pth", "state_dict", "best"),
            ("checkpoints/best.pth", "training_checkpoint", "checkpoint_best"),
            ("checkpoints/last.pth", "training_checkpoint", "checkpoint_last"))
 DELETED_MODEL_MARKER = '.model-deleted'
+SNAPSHOT_MODEL_ID = re.compile(r"model-(train_[0-9a-f]{32})-(snap\d+)")
 
 
 class ExperimentRepository:
@@ -82,6 +83,15 @@ class ExperimentRepository:
                           "role": role, "exists": exists, "sizeBytes": stat.st_size if stat else None,
                           "modifiedAt": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat() if stat else None,
                           "active": active_path == file})
+        snapshots = (directory / "snapshots")
+        if snapshots.is_dir():
+            for file in sorted(snapshots.glob("*.pth"), reverse=True):
+                relative = f"snapshots/{file.name}"
+                stat = file.stat()
+                items.append({"fileName": file.name, "path": relative, "type": "PyTorch state_dict",
+                              "role": "snapshot", "exists": True, "sizeBytes": stat.st_size,
+                              "modifiedAt": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+                              "active": active_path == file.resolve()})
         return items
 
     def detail(self, experiment_id):
@@ -148,6 +158,120 @@ class ExperimentRepository:
                          if key not in ("config", "metrics", "epochs", "loss", "accuracy", "weights", "weightsMetadata", "logs")})
         return rows
 
+    def model_weights(self, model_id):
+        """Resolve a registered model to the state dict that should seed a new run.
+
+        Preference: best weights, then final weights, then the best training
+        checkpoint. Snapshot models resolve to their stored snapshot. Returns
+        None when the model has no readable weights.
+        """
+        # Registered ids include historical ids such as `lenet-mnist-001` and
+        # online ids such as `model-train_<uuid>`; the catalog decides existence.
+        if not isinstance(model_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,74}", model_id):
+            raise HTTPException(400, "基础模型 ID 格式不合法")
+        for model in self.models():
+            if model["id"] != model_id:
+                continue
+            if model.get("snapshot"):
+                weight = model["weights"][0]
+                if not weight["exists"]:
+                    return None
+                directory = (self.online_root / model["experimentId"]).resolve()
+                file = (directory / weight["path"]).resolve()
+                if not file.is_relative_to(directory) or not file.is_file():
+                    return None
+                return {"modelId": model_id, "name": model["name"],
+                        "architecture": model["architecture"], "datasetId": model["datasetId"],
+                        "experimentId": model["experimentId"], "relative": weight["path"], "path": file}
+            directory = self.directory(model["experimentId"])
+            for role in ("best", "final", "checkpoint_best"):
+                weight = next((item for item in model["weights"]
+                               if item["role"] == role and item["exists"]), None)
+                if weight:
+                    return {"modelId": model_id, "name": model["name"],
+                            "architecture": model["architecture"], "datasetId": model["datasetId"],
+                            "experimentId": model["experimentId"], "relative": weight["path"],
+                            "path": self.file(directory, weight["path"])}
+            return None
+        return None
+
+    def snapshot_model(self, model_id):
+        """Resolve `model-train_<uuid>-snapN` to its stored snapshot, if any."""
+        match = SNAPSHOT_MODEL_ID.fullmatch(model_id) if isinstance(model_id, str) else None
+        if not match:
+            return None
+        job_id, snap_id = match.groups()
+        directory = (self.online_root / job_id).resolve()
+        if not directory.is_relative_to(self.online_root):
+            raise HTTPException(503, "快照目录超出允许范围")
+        state_file = directory / "state.json"
+        if not state_file.is_file():
+            return None
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+            entry = next((item for item in state.get("snapshots") or []
+                          if isinstance(item, dict) and item.get("id") == snap_id), None)
+        except (OSError, ValueError, AttributeError):
+            return None
+        if not entry:
+            return None
+        file = (directory / str(entry.get("file") or "")).resolve()
+        if not file.is_relative_to(directory) or not file.is_file():
+            return None
+        config = directory / "config.yaml"
+        return {"modelId": model_id, "experimentId": job_id, "snapshot": entry,
+                "state": state, "path": file, "relative": entry.get("file"),
+                "config": config if config.is_file() else None}
+
+    def snapshot_models(self, active_checkpoint=None):
+        """Snapshots are first-class models: usable for inference and fine-tuning."""
+        models = []
+        if not self.online_root.is_dir():
+            return models
+        active_path = Path(active_checkpoint).resolve() if active_checkpoint else None
+        for directory in sorted(self.online_root.iterdir()):
+            if not re.fullmatch(r"train_[0-9a-f]{32}", directory.name):
+                continue
+            state_file = directory / "state.json"
+            if not state_file.is_file():
+                continue
+            try:
+                state = json.loads(state_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(state, dict):
+                continue
+            for snapshot in state.get("snapshots") or []:
+                if not isinstance(snapshot, dict) or not re.fullmatch(r"snap\d+", str(snapshot.get("id"))):
+                    continue
+                relative = str(snapshot.get("file") or "")
+                file = (directory / relative).resolve()
+                if not file.is_relative_to(directory.resolve()) or not file.is_file():
+                    continue
+                config = state.get("config") if isinstance(state.get("config"), dict) else {}
+                model_config = config.get("model") if isinstance(config.get("model"), dict) else {}
+                parameters = state.get("parameters") if isinstance(state.get("parameters"), dict) else {}
+                base = (model_config.get("display_name") or parameters.get("modelName")
+                        or state.get("name") or directory.name)
+                source = snapshot.get("source")
+                epoch = snapshot.get("epoch")
+                label = f"{base} · 快照 E{epoch} {'最佳' if source == 'best' else '当前'}"
+                model_id = f"model-{directory.name}-{snapshot.get('id')}"
+                stat = file.stat()
+                models.append({
+                    "id": model_id, "ownerId": state.get("ownerId"), "datasetId": parameters.get("datasetId"),
+                    "name": label, "architecture": model_config.get("name"), "version": None,
+                    "trainedAt": snapshot.get("createdAt"), "accuracy": snapshot.get("accuracy"),
+                    "bestEpoch": epoch, "experimentId": directory.name,
+                    "weightType": "state_dict", "metricSource": "snapshot",
+                    "defaultWeight": relative, "snapshot": True, "snapshotSource": source, "jobId": directory.name,
+                    "active": bool(active_path and active_path == file),
+                    "weights": [{"fileName": file.name, "path": relative, "type": "PyTorch state_dict",
+                                 "role": "snapshot", "exists": True, "sizeBytes": stat.st_size,
+                                 "modifiedAt": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+                                 "active": bool(active_path and active_path == file)}]})
+        return models
+
     def models(self, active_checkpoint=None):
         models = []
         for experiment in self.list():
@@ -163,5 +287,7 @@ class ExperimentRepository:
                            "version": None, "trainedAt": experiment['trainedAt'], "accuracy": experiment["bestAccuracy"],
                            "bestEpoch": experiment["bestEpoch"], "experimentId": experiment["id"],
                            "weightType": "state_dict", "metricSource": "history.json:test_acc",
+                           "defaultWeight": "best_model.pth", "snapshot": False, "snapshotSource": None, "jobId": None,
                            "active": any(weight["active"] for weight in weights), "weights": weights})
+        models.extend(self.snapshot_models(active_checkpoint))
         return models

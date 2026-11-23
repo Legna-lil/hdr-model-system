@@ -779,6 +779,35 @@ textarea {
   border-color: var(--accent);
 }
 
+.epoch-strip i.paused {
+  background: var(--warn);
+  border-color: var(--warn);
+}
+
+.snapshots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 10px;
+}
+
+.snapshots-label {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.snapshots-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper);
+  font-size: 12px;
+}
+
 .epoch-strip + .epoch-legend {
   margin-top: 7px;
 }

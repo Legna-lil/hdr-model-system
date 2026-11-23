@@ -3,7 +3,7 @@ A software system combining hand-written digit recognition with model management
 
 ## 本地开发
 
-项目包含 Vue 管理后台、Spring Boot API，以及 Python 推理与在线训练服务。数字识别调用真实 LeNet；训练监控、模型信息及概览读取真实任务/实验文件，用户读取本地 SQLite，识别统计仍为演示数据。管理功能需要登录，用户列表仅管理员可访问；已支持在线提交、监控、取消及保存模型，模型动态切换尚未接入。
+项目包含 Vue 管理后台、Spring Boot API，以及 Python 推理与在线训练服务。数字识别调用真实 LeNet；训练监控、模型信息及概览读取真实任务/实验文件，用户读取本地 SQLite，识别统计仍为演示数据。管理功能需要登录，用户列表仅管理员可访问；已支持在线提交、暂停/断点恢复、取消及保存模型，也可以从已登记模型的最佳权重继续训练（微调），识别页可切换当前账号使用的识别模型。
 
 - frontend/：Vue 3、Vite、JavaScript、Element Plus、ECharts。
 - backend/：Java 21、Spring Boot 4.1.2、Maven Wrapper。
@@ -61,10 +61,10 @@ npm run build
 
 模型使用 runs/lenet_mnist/config.yaml 对应的归一化参数。网页手写表现应独立验收，不能直接套用 MNIST 测试准确率。开发与验证详情见 [AI 历史索引](docs/ai-history/README.md)。
 
-训练配置页通过 Python 获取注册选项、默认参数和兼容关系，目前支持 MNIST + LeNet。登录后设置 Epoch 等参数并点击「启动训练」，在监控页查看真实状态、曲线和日志，可申请取消。默认 50 Epoch，首次试用建议按需求设为 1；本机 CPU 训练可能持续数分钟或更久。团队扩展数据集参阅 [数据集接入指南](docs/guides/adding-datasets.md)。
+训练配置页通过 Python 获取注册选项、默认参数和兼容关系，目前支持 MNIST + LeNet。登录后按四步设置数据集/结构、超参数、名称并确认，再点击「启动训练」，在监控页查看真实状态、曲线和日志，可暂停、从断点恢复或取消；训练中还可以「存权重」，把当前最佳或当前权重存成快照，不需要暂停。快照会作为独立模型出现在模型管理中，可查看详情、删除或切换为识别模型。也可以在第一步选择「基于已有模型微调」，从某个已登记模型（含快照）的权重继续训练，完成后登记为新模型。默认 50 Epoch，首次试用建议按需求设为 1；本机 CPU 训练可能持续数分钟或更久。团队扩展数据集参阅 [数据集接入指南](docs/guides/adding-datasets.md)。
 
-同一模型服务只运行一个训练任务，忙时新提交返回 409。新任务保存到 `model-service/runs/online/train_<UUID>/`，含 state.json、config.yaml、history.json/csv、权重与 checkpoint，不覆盖原 lenet_mnist，也不自动替换当前识别模型。普通用户只看到自己的在线任务/模型，管理员可管理全部；原无归属的历史模型保持共享只读。完成模型会出现在模型管理中，切换功能仍未实现。
+同一模型服务只运行一个训练任务，忙时新提交返回 409。新任务保存到 `model-service/runs/online/train_<UUID>/`，含 state.json、config.yaml、history.json/csv、权重与 checkpoint，不覆盖原 lenet_mnist，也不自动替换当前识别模型。普通用户只看到自己的在线任务/模型，管理员可管理全部；原无归属的历史模型保持共享只读。完成模型与手动权重快照都会出现在模型管理中，识别页可切换当前账号使用的模型。
 
-Python 请只运行一个 Uvicorn worker，训练期间不要启用自动 reload。取消在批次间生效，关闭服务会等待正在运行的任务安全结束取消；服务异常退出后，首次访问任务接口会将未完成任务标记为中断，不自动续训。任务记录与产物需要自行备份，不要当作缓存删除或自动提交到 Git。本次没有调整忽略规则。
+Python 请只运行一个 Uvicorn worker，训练期间不要启用自动 reload。取消在批次间生效，暂停同样在当前批次结束后立即生效，并保存本轮中途断点；关闭服务会等待正在运行的任务安全结束取消。服务异常退出后，首次访问任务接口会把仍有断点的任务标记为「已暂停」以便恢复，没有断点的任务标记为中断，不自动续训。任务记录与产物需要自行备份，不要当作缓存删除或自动提交到 Git。本次没有调整忽略规则。
 
 运行 HTTP 联调脚本前先登录，把本次 token 临时放入 `HDR_API_TOKEN`；可用 `HDR_API_BASE` 覆盖默认 `http://127.0.0.1:5173/api` 以验证隔离服务，避免在脚本中写入账号密码或 token。

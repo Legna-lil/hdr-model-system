@@ -109,15 +109,22 @@ experiments = ExperimentRepository(ROOT / "runs", online_root=JOBS_ROOT)
 def selected_predictor(request, model_id):
     if model_id == 'lenet-mnist-001':
         return request.app.state.predictor
-    catalog = experiments.catalog()
-    experiment_id = next((key for key, info in catalog.items() if info['modelId'] == model_id), None)
-    if experiment_id is None:
-        raise HTTPException(404, '模型不存在或训练尚未成功')
-    directory = experiments.directory(experiment_id)
-    if (directory / DELETED_MODEL_MARKER).exists():
-        raise HTTPException(404, '模型已删除')
+    snapshot = experiments.snapshot_model(model_id)
+    if snapshot is not None:
+        if snapshot['config'] is None:
+            raise HTTPException(503, '快照对应的训练配置缺失')
+        config_path, checkpoint_path = snapshot['config'], snapshot['path']
+    else:
+        catalog = experiments.catalog()
+        experiment_id = next((key for key, info in catalog.items() if info['modelId'] == model_id), None)
+        if experiment_id is None:
+            raise HTTPException(404, '模型不存在或训练尚未成功')
+        directory = experiments.directory(experiment_id)
+        if (directory / DELETED_MODEL_MARKER).exists():
+            raise HTTPException(404, '模型已删除')
+        config_path, checkpoint_path = experiments.file(directory, 'config.yaml'), experiments.file(directory, 'best_model.pth')
     try:
-        predictor = Predictor(experiments.file(directory, 'config.yaml'), experiments.file(directory, 'best_model.pth'))
+        predictor = Predictor(config_path, checkpoint_path)
         with torch.inference_mode():
             output = predictor.model(torch.zeros(1, 1, 28, 28))
         if output.shape != (1, 10) or not torch.isfinite(output).all() or predictor.std <= 0:
@@ -195,6 +202,31 @@ def training_job(identifier: str, request: Request):
 @app.post('/training/jobs/{identifier}/cancel')
 def cancel_training(identifier: str, request: Request):
     return jobs(request).cancel(identifier)
+
+
+@app.post('/training/jobs/{identifier}/pause')
+def pause_training(identifier: str, request: Request):
+    return jobs(request).pause(identifier)
+
+
+@app.post('/training/jobs/{identifier}/resume')
+def resume_training(identifier: str, request: Request):
+    return jobs(request).resume(identifier)
+
+
+class SnapshotRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    source: str
+
+
+@app.post('/training/jobs/{identifier}/snapshots', status_code=201)
+def snapshot_training(identifier: str, body: SnapshotRequest, request: Request):
+    return jobs(request).snapshot(identifier, body.source)
+
+
+@app.delete('/training/jobs/{identifier}/snapshots/{snapshot_id}')
+def remove_snapshot(identifier: str, snapshot_id: str, request: Request):
+    return jobs(request).remove_snapshot(identifier, snapshot_id)
 
 
 if __name__ == "__main__":

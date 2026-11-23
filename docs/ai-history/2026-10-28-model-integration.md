@@ -459,6 +459,7 @@ npm run build
 - 此项仅调整 PC 页面及本历史记录，未再次修改后端、Android 或 API 契约。
 - 前端现有 13 项 Node 测试通过，Vite 构建成功；未执行浏览器人工界面验证。
 
+<<<<<<< Updated upstream
 ### 2026-11-18：管理员永久删除在线训练模型
 
 - PC 模型管理为管理员增加二次确认的删除入口。后端仅允许删除状态为 `SUCCEEDED` 的在线训练模型。内置 `lenet-mnist-001` 保留作默认回退模型。
@@ -466,3 +467,28 @@ npm run build
 - 默认权重位于 `model-service/runs/online/train_<任务ID>/`。若定制训练目录，Spring Boot 和 Python 应使用相同的绝对路径 `HDR_TRAINING_ROOT`。
 - Java 26 项针对性 API 回归通过，验证匿名和普通用户拒绝、内置模型保护、训练中拒绝、多账号解绑、四个测试权重实际移除、重复提交和历史保留。Python 43 项通过、1 项跳过，覆盖已删除模型不调用权重加载器且历史实验仍可查看。前端 13 项通过，生产构建成功。测试使用独立夹具，尚未做网页人工删除或新 EMNIST 训练。
 - 验证日志位于 `backend/target/model-deletion-final.log` 和 `model-service/.runtime/model-deletion-tests.log`。
+=======
+## 14. 2026-11-16：切换模型与识别历史接口报"没有静态资源"的本地排查
+
+### 现象
+
+- 本地 8080 后端（进程 30824）在 2026-11-16 10:47:56 与 10:48:03 对 `POST /api/models/model-train_.../activate`、`GET /api/recognition/records` 记录 `NoResourceFoundException: No static resource api/...`，前端提示"服务器内部错误，请稍后重试"。同一份代码在其他机器可正常运行。
+
+### 定位过程与证据
+
+- 源码路由完整：当前 HEAD（3f0face）中 `ModelSelectionController` 提供 `/{id}/activate`，`RecognitionController` 提供 `GET|DELETE /records`，包路径与其他 Controller 相同，不存在扫描或映射冲突。
+- `backend/target/classes` 当时只有 2026-11-07 09:55 的编译产物，上述两个 Controller 及其依赖类（ModelRepository、ExperimentService 新方法、RecognitionRecordRepository、RecognitionData 等）均无 class 文件。Spring MVC 没有对应 Handler，请求落到静态资源处理器后抛出 NoResourceFoundException。
+- 用 JDK 21 对 29 个主源码文件做全量 javac 编译（Lombok 1.18.48），0 错误，排除源码编译问题。
+- 页面截图"当前模型"仍显示默认 lenet-mnist-001，而数据库中 `sys_user.active_model_id=12` 且版本计数为 7，说明运行实例未包含按账号读取 active 的新逻辑，与旧构建一致。
+- 数据库 `backend/data/hdr-users.db` 与 `schema.sql` 一致：`sys_user.active_model_id/active_model_version` 存在，`recognition_record.predicted_digit/confidence` 可空，无需建表或迁移。
+
+### 处理与验证
+
+- 未修改业务代码；用同一份源码的新编译产物加数据库副本在 18080 启动临时实例验证：`GET /api/recognition/records` 返回 200，`DELETE /api/recognition/records` 返回 200，`POST /api/models/lenet-mnist-001/activate` 返回 200（当时 8000 端 Python 服务在运行）。
+- 10:52:38 `target/classes` 中缺失的类被 IDE 增量构建补齐后，8080 对未知路径返回的是新版本 404 JSON；11-07 旧构建的 `GlobalExceptionHandler` 没有 NoResourceFoundException 分支，会走 500 兜底。
+- 临时实例已停止，18080 无监听，未留下常驻进程；临时目录与分析产物已删除。
+
+### 遗留
+
+- 8080 上的后端进程属于其他账号（进程与 jcmd 访问均被拒绝），未代为重启；需自行重启后端或 Rebuild Project 后确认加载的是最新 class。本次未修改代码，故未新增测试。
+>>>>>>> Stashed changes

@@ -295,3 +295,7 @@ components:
 **The One Step Rule.** 向导一次只问一件事，当前步必须能单独校验通过才允许前进。
 
 **The One Lens Rule.** 统计页同一时刻只展示一个口径；切换不滚动、不叠加。
+
+**The Beijing Time Rule.** 后端时间一律按 UTC/带偏移的 ISO 返回，界面统一用 `formatBeijingTime()` 显示为 `YYYY-MM-DD HH:mm:ss`（Asia/Shanghai）；不要直接渲染原始 ISO 字符串，纯日期字段保持原样。
+
+**The Searchable Select Rule.** 选项可能增长的 `<el-select>` 一律使用 `LazySelect`：首屏 5 条 + 底部「加载更多（剩余 N 条）」，每次追加 5 条；搜索时在**全量**选项中匹配并展示全部结果（底部提示「在全部 N 条中搜索」）。固定 2–5 个枚举的下拉保持普通 `el-select`，不加搜索框与分页。

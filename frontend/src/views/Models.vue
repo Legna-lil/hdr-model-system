@@ -8,25 +8,31 @@ import RemoteState from '../components/RemoteState.vue'
 import SourceMark from '../components/SourceMark.vue'
 import Stamp from '../components/Stamp.vue'
 import AppIcon from '../components/AppIcon.vue'
+import { formatBeijingTime } from '../utils/time.js'
 
 const { data, loading, error, reload } = useRemote(api.models)
 const detail = ref(null)
 const isAdmin = computed(() => auth.user.value?.role === 'ADMIN')
 const deleting = ref(false)
+const removable = model => /^model-train_[0-9a-f]{32}$/.test(model.id) || model.snapshot === true
 
-async function removeModel(id) {
+async function removeModel(model) {
   const token = auth.getToken()
   try {
-    await ElMessageBox.confirm(`永久删除 ${id} 的权重及检查点？所有选用此模型的账号将回到默认模型。`,
-      '删除模型', { type: 'warning', confirmButtonText: '永久删除', cancelButtonText: '取消' })
+    await ElMessageBox.confirm(
+      model.snapshot
+        ? `删除快照「${model.name}」？只删除这个快照文件，不影响训练任务和其他权重。`
+        : `永久删除 ${model.id} 的权重及检查点？所有选用此模型的账号将回到默认模型。`,
+      model.snapshot ? '删除权重快照' : '删除模型',
+      { type: 'warning', confirmButtonText: '永久删除', cancelButtonText: '取消' })
   } catch { return }
   if (!token || token !== auth.getToken() || deleting.value) return
   deleting.value = true
   try {
-    await deleteModel(id)
-    if (detail.value?.id === id) detail.value = null
+    await deleteModel(model.id)
+    if (detail.value?.id === model.id) detail.value = null
     await reload()
-    ElMessage.success('模型及权重已删除')
+    ElMessage.success(model.snapshot ? '权重快照已删除' : '模型及权重已删除')
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
@@ -39,6 +45,7 @@ const roles = {
   final: '最终轮权重',
   checkpoint_best: '最佳训练 checkpoint',
   checkpoint_last: '最后训练 checkpoint',
+  snapshot: '手动权重快照',
 }
 </script>
 
@@ -67,7 +74,11 @@ const roles = {
             </thead>
             <tbody>
               <tr v-for="model in data" :key="model.id">
-                <td class="is-key"><b>{{ model.name || model.id }}</b><div class="muted mono">{{ model.id }}</div></td>
+                <td class="is-key">
+                  <b>{{ model.name || model.id }}</b>
+                  <span v-if="model.snapshot" class="snapshot-tag">快照</span>
+                  <div class="muted mono model-id" :title="model.id">{{ model.id }}</div>
+                </td>
                 <td>{{ display(model.architecture) }}</td>
                 <td class="mono">{{ display(model.experimentId) }}</td>
                 <td class="mono">
@@ -79,9 +90,9 @@ const roles = {
                     {{ model.active ? '正在用于推理' : '未用于推理' }}
                   </span>
                 </td>
-                <td style="text-align: right">
+                <td style="text-align: right; white-space: nowrap">
                   <el-button link @click="detail = model">详情</el-button>
-                  <el-button v-if="isAdmin && /^model-train_[0-9a-f]{32}$/.test(model.id)" link type="danger" :disabled="deleting" @click="removeModel(model.id)">删除</el-button>
+                  <el-button v-if="isAdmin && removable(model)" link type="danger" :disabled="deleting" @click="removeModel(model)">删除</el-button>
                 </td>
               </tr>
             </tbody>
@@ -111,10 +122,12 @@ const roles = {
 
       <dl class="fields">
         <div><dt>关联实验</dt><dd class="mono">{{ display(detail.experimentId) }}</dd></div>
+        <div v-if="detail.snapshot"><dt>来源</dt><dd>权重快照 · {{ detail.snapshotSource === 'best' ? '当前最佳' : '当前权重' }} · E{{ display(detail.bestEpoch) }}</dd></div>
         <div><dt>训练数据集</dt><dd class="mono">{{ display(detail.datasetId) }}</dd></div>
-        <div><dt>训练时间</dt><dd class="mono">{{ display(detail.trainedAt) }}</dd></div>
+        <div><dt>训练时间</dt><dd class="mono">{{ formatBeijingTime(detail.trainedAt) }}</dd></div>
         <div><dt>最佳 Test Accuracy</dt><dd class="mono">{{ detail.accuracy == null ? '未记录' : detail.accuracy.toFixed(2) + '%' }} · E{{ display(detail.bestEpoch) }}</dd></div>
         <div><dt>权重角色</dt><dd>{{ roles[detail.weightType] || display(detail.weightType) }}</dd></div>
+        <div><dt>默认推理权重</dt><dd class="mono">{{ detail.defaultWeight || 'best_model.pth' }}</dd></div>
       </dl>
 
       <p class="muted" style="margin: 16px 0 10px">
@@ -159,3 +172,24 @@ const roles = {
     </template>
   </el-drawer>
 </template>
+
+<style scoped>
+.snapshot-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-3);
+  vertical-align: 1px;
+}
+
+.model-id {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

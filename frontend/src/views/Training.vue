@@ -4,23 +4,89 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import RemoteState from '../components/RemoteState.vue'
 import SourceMark from '../components/SourceMark.vue'
+import LazySelect from '../components/LazySelect.vue'
 import { useRemote } from '../composables/useRemote'
-import { getTrainingOptions, createTrainingJob } from '../api'
+import { getTrainingOptions, createTrainingJob, api } from '../api'
 import { compatibleModels, validateTrainingParams } from '../utils/training-options'
+import { resolveBaseModel } from '../utils/training-start'
 
 const { data, loading, error, reload } = useRemote(getTrainingOptions)
+const { data: modelData } = useRemote(api.models)
 const form = ref()
 const router = useRouter()
 const submitting = ref(false)
 const step = ref(0)
+const startMode = ref('scratch')
+const baseModelId = ref('')
 const params = reactive({})
 const compatible = computed(() => compatibleModels(data.value, params.datasetId))
 const selectedDataset = computed(() => data.value?.datasets.find(d => d.datasetId === params.datasetId))
 const selectedModel = computed(() => data.value?.modelTypes.find(m => m.modelType === params.modelType))
 const empty = computed(() => !!data.value && (!data.value.datasets.length || !data.value.modelTypes.length))
 
+// Only models that still have a readable weight file can seed a new run.
+const baseModels = computed(() => (modelData.value || []).filter(model => (model.weights || []).some(weight => weight.exists)))
+// The chosen base model fixes the architecture; the dataset stays free, so a
+// model trained on MNIST can continue on EMNIST (transfer fine-tuning).
+const selectedBase = computed(() => baseModels.value.find(model => model.id === baseModelId.value) || null)
+const baseInfo = computed(() => resolveBaseModel(selectedBase.value, data.value, params.datasetId))
+const baseProblems = computed(() => baseInfo.value?.problems || [])
+const baseReady = computed(() => !!baseInfo.value?.dataset && !!baseInfo.value?.modelType)
+const datasetGroups = computed(() => [{
+  options: (data.value?.datasets || []).map(dataset => ({
+    value: dataset.datasetId,
+    label: dataset.name + (dataset.availability === 'available' ? '' : '（本地数据不可用）'),
+    disabled: dataset.availability !== 'available',
+  })),
+}])
+const modelTypeGroups = computed(() => [{
+  options: (data.value?.modelTypes || []).map(model => ({
+    value: model.modelType,
+    label: model.name,
+    disabled: !compatible.value.some(item => item.modelType === model.modelType),
+  })),
+}])
+const baseGroups = computed(() => [{
+  options: baseModels.value.map(model => ({
+    value: model.id,
+    label: `${model.name} · 来自 ${model.datasetId} · ${model.accuracy == null ? '未记录' : model.accuracy.toFixed(2) + '%'}${model.active ? '（在用）' : ''}`,
+  })),
+}])
+
+watch(baseModels, models => {
+  if (startMode.value === 'finetune' && !models.some(model => model.id === baseModelId.value)) {
+    baseModelId.value = models.find(model => model.active)?.id || models[0]?.id || ''
+  }
+}, { immediate: true })
+
+function applyBaseModel() {
+  if (startMode.value !== 'finetune' || !baseInfo.value?.modelType) return
+  params.modelType = baseInfo.value.modelType.modelType
+  form.value?.clearValidate()
+}
+
+watch([baseModelId, baseInfo], applyBaseModel)
+
+watch(startMode, mode => {
+  if (mode === 'finetune') {
+    if (!baseModels.value.some(model => model.id === baseModelId.value)) {
+      baseModelId.value = baseModels.value.find(model => model.active)?.id || baseModels.value[0]?.id || ''
+    }
+    applyBaseModel()
+    return
+  }
+  // Back to a fresh run: keep the current dataset/architecture when still valid.
+  if (!data.value) return
+  const available = data.value.datasets.some(d => d.datasetId === params.datasetId && d.availability === 'available')
+  if (!available) params.datasetId = data.value.defaults.datasetId
+  if (!compatibleModels(data.value, params.datasetId).some(m => m.modelType === params.modelType)) {
+    params.modelType = compatibleModels(data.value, params.datasetId)[0]?.modelType || ''
+  }
+  form.value?.clearValidate()
+})
+
 const steps = [
-  { label: '数据集与架构', hint: '先确定这次训练用什么数据、什么网络结构。' },
+  { label: '数据与模型', hint: '先选数据集；从零开始再选网络结构，微调则选一个基础模型，架构由它决定。' },
   { label: '超参数', hint: '设置训练轮数、批大小、学习率与优化策略。' },
   { label: '命名', hint: '为这次实验和产出的模型起名，方便之后查找。' },
   { label: '确认配置', hint: '核对一遍即将提交的参数，确认后开始真实训练。' },
@@ -57,6 +123,14 @@ function changeDataset() {
 }
 
 async function validateStep(index) {
+  // Fine-tune still validates the dataset; the architecture is derived from
+  // the base model and has no visible input of its own.
+  if (index === 0 && startMode.value === 'finetune') {
+    try {
+      await form.value.validateField(['datasetId'])
+      return true
+    } catch { return false }
+  }
   const fields = stepFields[index]
   if (!fields?.length) return true
   try {
@@ -66,6 +140,11 @@ async function validateStep(index) {
 }
 
 async function next() {
+  if (step.value === 0 && startMode.value === 'finetune') {
+    if (!baseModels.value.length) { ElMessage.warning('还没有可微调的基础模型'); return }
+    if (!baseModelId.value) { ElMessage.warning('请选择要微调的基础模型'); return }
+    if (baseProblems.value.length) { ElMessage.warning(baseProblems.value[0]); return }
+  }
   if (!await validateStep(step.value)) return
   step.value = Math.min(steps.length - 1, step.value + 1)
 }
@@ -80,10 +159,16 @@ function goTo(index) {
 
 async function submit() {
   if (submitting.value) return
+  const payload = { ...params }
+  if (startMode.value === 'finetune') {
+    if (!baseModels.value.length) { ElMessage.warning('还没有可微调的基础模型'); step.value = 0; return }
+    if (!baseReady.value || baseProblems.value.length) { ElMessage.warning(baseProblems.value[0] || '请选择可用的基础模型'); step.value = 0; return }
+    payload.baseModelId = baseModelId.value
+  }
   try { await form.value.validate() } catch { ElMessage.warning('请检查训练参数'); step.value = 0; return }
   submitting.value = true
   try {
-    const job = await createTrainingJob({ ...params })
+    const job = await createTrainingJob(payload)
     ElMessage.success('训练任务已接收，正在跳转到训练监控')
     router.push({ path: '/monitor', query: { job: job.id } })
   } catch (err) { ElMessage.error(err.message) }
@@ -132,33 +217,52 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
           <div class="panel-body">
             <el-form ref="form" :model="params" :rules="rules" label-position="top" :disabled="submitting">
               <div v-show="step === 0" class="step-body">
+                <section class="start-point" aria-label="训练起点">
+                  <div class="row is-between">
+                    <span class="label">训练起点</span>
+                    <el-radio-group v-model="startMode" aria-label="训练起点">
+                      <el-radio-button value="scratch">从零开始</el-radio-button>
+                      <el-radio-button value="finetune">基于已有模型微调</el-radio-button>
+                    </el-radio-group>
+                  </div>
+                  <p class="muted start-note">
+                    {{ startMode === 'finetune'
+                      ? '数据集照常选择；网络架构由所选基础模型决定，无需再选。'
+                      : '从零开始训练一个新模型：先选数据集和网络结构。' }}
+                  </p>
+                </section>
+
                 <div class="form-grid">
                   <el-form-item label="数据集" prop="datasetId">
-                    <el-select v-model="params.datasetId" @change="changeDataset">
-                      <el-option
-                        v-for="d in data.datasets"
-                        :key="d.datasetId"
-                        :label="d.name + (d.availability === 'available' ? '' : '（本地数据不可用）')"
-                        :value="d.datasetId"
-                        :disabled="d.availability !== 'available'"
-                      />
-                    </el-select>
+                    <LazySelect v-model="params.datasetId" :groups="datasetGroups" @change="changeDataset" />
                   </el-form-item>
-                  <el-form-item label="模型结构" prop="modelType">
-                    <el-select v-model="params.modelType">
-                      <el-option
-                        v-for="m in data.modelTypes"
-                        :key="m.modelType"
-                        :label="m.name"
-                        :value="m.modelType"
-                        :disabled="!compatible.some(item => item.modelType === m.modelType)"
-                      />
-                    </el-select>
+                  <el-form-item v-if="startMode === 'scratch'" label="模型结构" prop="modelType">
+                    <LazySelect v-model="params.modelType" :groups="modelTypeGroups" />
+                  </el-form-item>
+                  <el-form-item v-else label="基础模型">
+                    <LazySelect
+                      v-model="baseModelId"
+                      placeholder="选择基础模型"
+                      aria-label="基础模型"
+                      :disabled="!baseModels.length"
+                      :groups="baseGroups"
+                    />
+                    <span v-if="baseModels.length" class="field-hint">架构由该模型决定；数据集可以不同，例如用 MNIST 模型继续训练 EMNIST。</span>
                   </el-form-item>
                 </div>
-                <p v-if="selectedModel" class="muted step-note">
+                <p v-if="startMode === 'scratch' && selectedModel" class="muted step-note">
                   {{ selectedModel.name }} 与 {{ selectedDataset?.name }} 兼容；可用组合共 {{ compatible.length }} 个。
                 </p>
+
+                <template v-if="startMode === 'finetune'">
+                  <dl v-if="selectedBase" class="fields start-derived">
+                    <div><dt>模型架构</dt><dd class="mono">{{ selectedBase.architecture }}</dd></div>
+                    <div><dt>来源数据集</dt><dd>{{ selectedBase.datasetId }}</dd></div>
+                    <div><dt>历史最佳</dt><dd class="mono">{{ selectedBase.accuracy == null ? '未记录' : selectedBase.accuracy.toFixed(2) + '%' }}</dd></div>
+                  </dl>
+                  <p v-for="problem in baseProblems" :key="problem" class="start-warning">{{ problem }}</p>
+                  <p v-if="!baseModels.length" class="start-warning">还没有带权重的模型可供微调，先完成一次训练。</p>
+                </template>
 
                 <section v-if="selectedDataset" class="dataset-brief" aria-label="数据集信息">
                   <div class="row is-between dataset-brief-head">
@@ -221,6 +325,10 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
                 <dl class="fields summary-fields">
                   <div><dt>数据集</dt><dd>{{ selectedDataset?.name || '未选择' }}</dd></div>
                   <div><dt>模型结构</dt><dd>{{ selectedModel?.name || '未选择' }}</dd></div>
+                  <div>
+                    <dt>训练起点</dt>
+                    <dd>{{ startMode === 'finetune' ? '基于 ' + (selectedBase?.name || '未选择') + ' 微调' : '从零开始' }}</dd>
+                  </div>
                   <div><dt>Epoch</dt><dd class="mono">{{ params.epochs }}</dd></div>
                   <div><dt>Batch Size</dt><dd class="mono">{{ params.batchSize }}</dd></div>
                   <div><dt>Learning Rate</dt><dd class="mono">{{ params.learningRate }}</dd></div>
@@ -375,6 +483,29 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
 
 .step-note {
   margin-top: 2px;
+}
+
+.start-point {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.start-point .label {
+  color: var(--ink-2);
+}
+
+.start-derived {
+  margin-top: 2px;
+}
+
+.start-note {
+  max-width: 70ch;
+}
+
+.start-warning {
+  color: var(--warn);
+  font-size: 12px;
 }
 
 .dataset-brief {
