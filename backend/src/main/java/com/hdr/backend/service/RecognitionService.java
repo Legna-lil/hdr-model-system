@@ -1,10 +1,14 @@
 package com.hdr.backend.service;
 
 import com.hdr.backend.dto.Prediction;
+import com.hdr.backend.dto.SequencePrediction;
 import com.hdr.backend.repository.ModelRepository;
 import com.hdr.backend.repository.RecognitionRecordRepository;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
@@ -17,10 +21,14 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class RecognitionService {
     private static final Logger log = LoggerFactory.getLogger(RecognitionService.class);
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TypeReference<List<SequencePrediction.Digit>> DIGITS = new TypeReference<>() {};
     private final RestClient client;
     private final RecognitionRecordRepository records;
     private final ModelRepository models;
@@ -36,6 +44,49 @@ public class RecognitionService {
         client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
         this.records = records;
         this.models = models;
+    }
+
+    public Prediction preview(MultipartFile file, long userId) {
+        return doPredict(file, models.current(userId));
+    }
+
+    public SequencePrediction predictOrdered(List<MultipartFile> files, long userId, String clientType, String submissionId) {
+        if (files.isEmpty() || files.size() > 8)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请按书写顺序提交 1–8 张单数字图片");
+        if (submissionId != null) {
+            if (!submissionId.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "实时识别提交 ID 不合法");
+            submissionId = submissionId.toLowerCase(Locale.ROOT);
+            var existing = findOrderedSubmission(userId, submissionId);
+            if (existing.isPresent()) return existing.get();
+        }
+
+        long started = System.currentTimeMillis();
+        String selected = models.current(userId);
+        var parts = new LinkedMultiValueMap<String, Object>();
+        for (MultipartFile file : files) parts.add("files", png(file, 256 * 1024, "单张图片不能超过 256 KB"));
+        parts.add("modelId", selected);
+        var result = infer("/predict-ordered", parts, SequencePrediction.class, "单张图片不能超过 256 KB");
+        if (result == null || !result.validOrdered(selected) || result.digits().size() != files.size())
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "实时数字串响应不合法");
+
+        boolean saved = false;
+        try {
+            saved = records.insertOrdered(userId, models.resolveModelId(selected), clientType, result.text(),
+                JSON.writeValueAsString(result.digits()), result.meanConfidence(), System.currentTimeMillis() - started, submissionId);
+            if (!saved && submissionId != null) {
+                var existing = findOrderedSubmission(userId, submissionId);
+                if (existing.isPresent()) return existing.get();
+            }
+        } catch (RuntimeException error) {
+            log.warn("Ordered recognition history write failed: userId={}", userId, error);
+        }
+        return new SequencePrediction(result.text(), result.digits(), selected, saved);
+    }
+
+    private Optional<SequencePrediction> findOrderedSubmission(long userId, String submissionId) {
+        return records.findOrderedSubmission(userId, submissionId).map(saved ->
+            new SequencePrediction(saved.text(), JSON.readValue(saved.details(), DIGITS), saved.modelId(), true));
     }
 
     public Prediction predict(MultipartFile file, long userId, String clientType) {
@@ -86,8 +137,18 @@ public class RecognitionService {
     }
 
     private Prediction doPredict(MultipartFile file, String selected) {
+        var parts = new LinkedMultiValueMap<String, Object>();
+        parts.add("file", png(file, 2 * 1024 * 1024, "图片不能超过 2 MB"));
+        parts.add("modelId", selected);
+        Prediction result = infer("/predict", parts, Prediction.class, "图片不能超过 2 MB");
+        if (result == null || !result.valid() || !selected.equals(result.modelId()))
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型服务返回的数据格式不正确");
+        return result;
+    }
+
+    private HttpEntity<ByteArrayResource> png(MultipartFile file, long limit, String sizeMessage) {
         if (file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请上传非空 PNG 图片");
-        if (file.getSize() > 2 * 1024 * 1024) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "图片不能超过 2 MB");
+        if (file.getSize() > limit) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, sizeMessage);
         if (!MediaType.IMAGE_PNG_VALUE.equalsIgnoreCase(file.getContentType()))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 PNG 图片");
         try {
@@ -96,17 +157,19 @@ public class RecognitionService {
             };
             var headers = new HttpHeaders();
             headers.setContentType(MediaType.IMAGE_PNG);
-            var parts = new LinkedMultiValueMap<String, Object>();
-            parts.add("file", new HttpEntity<>(resource, headers));
-            parts.add("modelId", selected);
-            Prediction result = client.post().uri("/predict").contentType(MediaType.MULTIPART_FORM_DATA)
-                .body(parts).retrieve().body(Prediction.class);
-            if (result == null || !result.valid() || !selected.equals(result.modelId()))
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型服务返回的数据格式不正确");
-            return result;
+            return new HttpEntity<>(resource, headers);
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无法读取上传图片");
+        }
+    }
+
+    private <T> T infer(String path, LinkedMultiValueMap<String, Object> parts, Class<T> type, String sizeMessage) {
+        try {
+            return client.post().uri(path).contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(parts).retrieve().body(type);
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 413)
-                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "图片不能超过 2 MB");
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, sizeMessage);
             if (e.getStatusCode().is4xxClientError())
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "图片为空白、格式损坏或尺寸不支持，请重新书写");
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型服务推理失败，请稍后重试");
@@ -114,8 +177,6 @@ public class RecognitionService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "无法连接 Python 模型服务或请求超时，请确认 8000 服务已启动");
         } catch (RestClientException e) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "无法解析模型服务响应");
-        } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无法读取上传图片");
         }
     }
 

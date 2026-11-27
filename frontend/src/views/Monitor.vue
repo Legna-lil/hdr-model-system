@@ -88,14 +88,17 @@ const acc = value => (value === null || value === undefined ? '未记录' : Numb
 const display = value => (value === null || value === undefined || value === '' ? '未记录' : value)
 
 const metrics = computed(() => detail.value?.metrics || [])
+const datasetId = computed(() => detail.value?.parameters?.datasetId || detail.value?.datasetId ||
+  detail.value?.parameters?.dataset || detail.value?.dataset)
+const evaluationSplit = computed(() => datasetId.value?.startsWith('custom_') ? 'Validation' : 'Test')
 const labels = computed(() => metrics.value.map(row => String(row.epoch)))
 const losses = computed(() => [
   { name: 'Train Loss', data: metrics.value.map(row => row.trainLoss) },
-  { name: 'Test Loss', data: metrics.value.map(row => row.testLoss) },
+  { name: evaluationSplit.value + ' Loss', data: metrics.value.map(row => row.testLoss) },
 ])
 const accuracies = computed(() => [
   { name: 'Train Accuracy', data: metrics.value.map(row => row.trainAccuracy) },
-  { name: 'Test Accuracy', data: metrics.value.map(row => row.testAccuracy) },
+  { name: evaluationSplit.value + ' Accuracy', data: metrics.value.map(row => row.testAccuracy) },
 ])
 const logs = computed(() => detail.value?.logs || [])
 const config = computed(() => detail.value?.config || null)
@@ -132,7 +135,8 @@ watch([jobs, tasks], ([nextJobs, nextTasks]) => {
     const id = selection.value.slice(5)
     if (!nextTasks.some(task => String(task.id) === id)) select(defaultSelection())
   }
-  if (selection.value.startsWith('job:') && !nextJobs.some(job => 'job:' + job.id === selection.value)) {
+  if (selection.value.startsWith('job:') && jobsRemote.data.value &&
+      !nextJobs.some(job => 'job:' + job.id === selection.value)) {
     select(defaultSelection())
   }
 })
@@ -305,7 +309,7 @@ onBeforeUnmount(() => {
               <div>
                 <dt>数据集 / 模型</dt>
                 <dd>
-                  {{ detail.parameters?.datasetId || detail.parameters?.dataset || detail.dataset || '未记录' }}
+                  {{ datasetId || '未记录' }}
                   <span class="muted"> · </span>
                   {{ detail.parameters?.modelType || detail.parameters?.model || detail.model || '未记录' }}
                 </dd>
@@ -315,7 +319,7 @@ onBeforeUnmount(() => {
                 <dd class="mono">{{ doneEpochs }} / {{ totalEpochs || '—' }}</dd>
               </div>
               <div>
-                <dt>最佳 Test Accuracy</dt>
+                <dt>最佳 {{ evaluationSplit }} Accuracy</dt>
                 <dd class="mono">{{ acc(detail.bestAccuracy) }} <span class="muted">· E{{ display(detail.bestEpoch) }}</span></dd>
               </div>
               <div>
@@ -392,7 +396,7 @@ onBeforeUnmount(() => {
             <div v-if="metrics.length" class="table-frame" style="max-height: 320px; overflow-y: auto">
               <table class="grid">
                 <thead>
-                  <tr><th>Epoch</th><th>Train Loss</th><th>Test Loss</th><th>Train Acc</th><th>Test Acc</th><th>LR</th></tr>
+                  <tr><th>Epoch</th><th>Train Loss</th><th>{{ evaluationSplit }} Loss</th><th>Train Acc</th><th>{{ evaluationSplit }} Acc</th><th>LR</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in metrics" :key="row.epoch">

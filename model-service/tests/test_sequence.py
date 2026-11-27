@@ -8,6 +8,28 @@ from mnist_lenet.sequence import split_digits, recognize_sequence
 
 
 class SequenceTests(unittest.TestCase):
+    def test_ordered_upload_uses_request_order_for_separate_images(self):
+        import pyarrow.parquet as pq
+        root = Path(__file__).resolve().parents[1]
+        samples = pq.read_table(root/'data/mnist/test-00000-of-00001.parquet').to_pydict()
+        files = []
+        for digit, placement in zip('01234', [(180, 160), (16, 20), (175, 160), (175, 20), (95, 90)]):
+            sample = Image.open(io.BytesIO(samples['image'][samples['label'].index(int(digit))]['bytes']))
+            canvas = Image.new('L', (250, 250), 'white')
+            canvas.paste(ImageOps.invert(sample.convert('L')).resize((50, 50)), placement)
+            buffer = io.BytesIO()
+            canvas.save(buffer, 'PNG')
+            files.append(('files', ('digit.png', buffer.getvalue(), 'image/png')))
+        with TestClient(app) as client:
+            response = client.post('/predict-ordered', files=files)
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual(result['text'], '01234')
+            self.assertTrue(all(d['modelId'] == result['modelId'] for d in result['digits']))
+            self.assertEqual(client.post('/predict-ordered', files=files + files).status_code, 400)
+            self.assertEqual(client.post('/predict-ordered',
+                files=[('files', ('invalid.png', b'bad', 'image/png'))]).status_code, 400)
+
     def test_sequence_joins_each_segment_without_integer_conversion(self):
         image = Image.new('RGB', (240, 80), 'white')
         draw = ImageDraw.Draw(image)

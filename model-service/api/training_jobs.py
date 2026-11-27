@@ -203,7 +203,7 @@ class JobManager:
             # continuing on EMNIST); only the dataset/architecture pair has to
             # be a supported training combination, which to_yaml_config checks.
         try:
-            cfg = to_yaml_config(training_parameters)
+            cfg = to_yaml_config(training_parameters, owner_id=owner_id)
         except (ValueError, TypeError, OverflowError) as error:
             raise HTTPException(400, str(error)) from None
         with self.lock:
@@ -225,7 +225,7 @@ class JobManager:
                                   'datasetId': base_model.get('datasetId'),
                                   'experimentId': base_model['experimentId'], 'relative': base_model['relative']}
                                  if base_model else None),
-                   'config': cfg, 'datasetName': dataset_info(training_parameters['datasetId'])['name'],
+                   'config': cfg, 'datasetName': dataset_info(training_parameters['datasetId'], owner_id=owner_id)['name'],
                    'metrics': [], 'progress': 0, 'epochCount': 0, 'bestAccuracy': None, 'bestEpoch': None,
                    'error': None, 'logs': ['任务已接收，等待本机训练线程执行']}
             self.save(job)

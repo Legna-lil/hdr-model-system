@@ -7,15 +7,21 @@ import java.time.Duration;
 import java.util.*;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class TrainingService {
     private final RestClient client;
+    private final RestClient datasetClient;
     private final ExperimentService experiments;
     public TrainingService(@Value("${model-service.base-url}") String baseUrl,
                            @Value("${model-service.connect-timeout-ms:2000}") int connectTimeout,
@@ -25,6 +31,9 @@ public class TrainingService {
         var http=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofMillis(connectTimeout)).build();
         var factory=new JdkClientHttpRequestFactory(http); factory.setReadTimeout(Duration.ofMillis(readTimeout));
         client=RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+        var datasetFactory = new JdkClientHttpRequestFactory(http);
+        datasetFactory.setReadTimeout(Duration.ofSeconds(90));
+        datasetClient = client.mutate().requestFactory(datasetFactory).build();
     }
     private <T> T execute(Supplier<T> action) {
         try {
@@ -75,6 +84,44 @@ public class TrainingService {
         if(!Objects.equals(job.ownerId(),user.id()) || job.id()==null)
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Python 返回的任务身份不一致");
         return job;
+    }
+    public DatasetImport uploadDataset(MultipartFile file, String name, boolean validateOnly, AuthUserInfo user) {
+        if (file.getSize() > 10 * 1024 * 1024)
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "ZIP 文件不能超过 10 MiB");
+        if (file.isEmpty() || name.isBlank())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请上传非空 ZIP 并填写数据集名称");
+
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType("application/zip"));
+        headers.setContentDispositionFormData("file", "dataset.zip");
+        var parts = new LinkedMultiValueMap<String, Object>();
+        parts.add("file", new HttpEntity<>(file.getResource(), headers));
+        parts.add("name", name);
+        parts.add("validateOnly", Boolean.toString(validateOnly));
+        parts.add("ownerId", Long.toString(user.id()));
+        try {
+            var result = datasetClient.post().uri("/training/datasets").contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(parts).retrieve().body(DatasetImport.class);
+            if (result == null)
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Python 数据集接口返回空响应");
+            return result;
+        } catch (RestClientResponseException error) {
+            int code = error.getStatusCode().value();
+            if (code == 400 || code == 413 || code == 422) {
+                String message = code == 413 ? "ZIP 文件或解压内容超过大小限制" : "ZIP 数据集不符合上传要求";
+                try {
+                    var body = error.getResponseBodyAs(Map.class);
+                    if (body != null && body.get("detail") instanceof String detail && !detail.isBlank() && detail.length() <= 500)
+                        message = detail;
+                } catch (RestClientException ignored) { /* Keep the generic validation message. */ }
+                throw new ResponseStatusException(HttpStatus.valueOf(code == 422 ? 400 : code), message);
+            }
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Python 数据集服务处理失败");
+        } catch (ResourceAccessException error) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "无法连接 Python 数据集服务或请求超时");
+        } catch (RestClientException error) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Python 数据集响应格式错误");
+        }
     }
     public Job cancel(String id,AuthUserInfo user) {
         get(id,user);

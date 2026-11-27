@@ -20,7 +20,7 @@ public class ManagementController {
  @GetMapping("/dashboard/summary") public ApiResponse<?> dashboard(@RequestAttribute("authUser") AuthUserInfo user) { return real(experiments.dashboard(user)); }
  @GetMapping("/models") public ApiResponse<?> models(@RequestAttribute("authUser") AuthUserInfo user) { return real(experiments.models(user)); }
  @GetMapping("/training/tasks") public ApiResponse<?> tasks(@RequestAttribute("authUser") AuthUserInfo user) { return real(experiments.tasks(user)); }
- @GetMapping("/training/options") public ApiResponse<?> trainingOptions() { return new ApiResponse<>(200,"真实训练配置选项",false,experiments.trainingOptions()); }
+ @GetMapping("/training/options") public ApiResponse<?> trainingOptions(@RequestAttribute("authUser") AuthUserInfo user) { return new ApiResponse<>(200,"真实训练配置选项",false,experiments.trainingOptions(user)); }
  @GetMapping("/training/tasks/{id}") public ApiResponse<?> task(@PathVariable String id,@RequestAttribute("authUser") AuthUserInfo user) { return real(experiments.task(id,user)); }
  @GetMapping("/users") public ApiResponse<?> users(@RequestParam(defaultValue="") String search) { if(search.length()>50) throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"搜索内容不能超过 50 字符"); return new ApiResponse<>(200,"真实用户数据",false,users.findAll(search.trim())); }
  @GetMapping("/statistics/summary") public ApiResponse<?> statistics(@RequestAttribute("authUser") AuthUserInfo user,@RequestParam(defaultValue="self") String scope) {

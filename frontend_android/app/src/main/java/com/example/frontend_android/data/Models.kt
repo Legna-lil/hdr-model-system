@@ -30,4 +30,6 @@ object Endpoints {
     const val DEACTIVATE = "/api/auth/deactivate"
     const val MODELS = "/api/models"
     const val PREDICT = "/api/recognition/predict"
+    const val PREVIEW = "/api/recognition/preview"
+    const val PREDICT_ORDERED = "/api/recognition/predict-ordered"
 }

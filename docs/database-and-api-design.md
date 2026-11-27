@@ -191,8 +191,12 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - 普通用户仅能列出、读取和取消自己的在线任务，越权详情/取消403；ADMIN 可管理全部。成功在线实验与模型的列表、详情、概览也执行归属过滤，避免从历史接口绕过；原 lenet_mnist 等无 owner 的历史实验共享只读。
 - Python 不可用或任务请求超时返回明确503，不回退演示数据。提交超时意味着结果不确定，应先刷新任务列表再决定是否重试。进度按完整 Epoch 计算，前端每2秒轮询。
 - `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
+- `GET /api/training/options`：登录后返回内置数据集及当前账号导入的数据集。上传项包含 `source=upload`、`classCounts`、`trainCount`、`validationCount` 和 `datasetVersion`。训练提交时再次校验上传数据集的账号归属。
+- `POST /api/training/datasets`：登录后以 multipart 提交 `file`（最长 10 MiB 的 ZIP）、`name`（1–64 字符）、`validateOnly`（默认 true）。预检验证 `0/` 至 `9/` 中的 PNG/JPEG，返回分类数量、训练和验证数量、重复数及各类缩略图。确认导入时传 false，校验通过后保存并返回 `datasetId` 和版本。超出文件或解码额度返回 413，格式错误返回 400。账号由 Spring Boot 登录信息决定。
 - `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
 - `POST /api/recognition/predict-sequence`：同样的PNG上传/登录/来源约束，单行1–8位且数字间留空隙。成功返回 `{text,digits,modelId,historySaved}`；text为字符串保留前导零，digits按从左至右排列，每项含prediction/confidence/probabilities/modelId/box，box为输入图片像素坐标 `[left,top,right,bottom]`。用户当前模型在请求开始固定，整串共用，不接受前端指定其他模型。
+- `POST /api/recognition/preview`：登录后上传一个 `file`（PNG），使用当前账号模型返回单数字预测。预览请求不写历史。
+- `POST /api/recognition/predict-ordered`：登录后按书写顺序提交 1–8 个同名 `files` 字段，每张 PNG 最大 256 KB，宽高各不超过 512 像素。支持 `X-Client-Type` 和可选 UUID 字段 `submissionId`。服务端固定一次模型选择并从图片重新识别，返回 `{text,digits,modelId,historySaved}`；`digits` 按提交顺序，`box` 为 `null`。一次成功完成保存一条带逐位平均置信度的历史，失败可重试。已有相同账号与 `submissionId` 的历史时返回原结果，避免重复写入。修改笔画后，客户端用新 ID 完成。
 - 历史表新增可空 `predicted_text TEXT`，启动增量迁移，不删除旧数据。`GET /api/recognition/records` 新增predictedText，旧单数字记录自动回退为原数字字符串。数字串一次提交写一行：predicted_digit为NULL，confidence为逐位置信度的算术均值（非整串正确概率），predicted_text为整串，probabilities为逐位详情JSON；失败行text为空。单数字原字段保持原含义，删除仍仅按当前用户。
 - `POST /api/models/{id}/activate`：登录用户切换自己的当前识别模型；目标需在该身份可见的已成功实验模型列表中，且 Python 验证权重可加载。不存在或无权使用返回 404，服务/权重异常不改变原选择；成功 200。`GET /api/models` 的 active 表示该账号当前选择，默认 lenet-mnist-001。选择保存在 sys_user.active_model_id，每账号只有一个值，客户端无法替别人指定模型。
 - `GET /api/models` 的 `datasetId` 来自训练实验配置或旧实验登记元信息。激活非内置模型时采用该标识写入 `model.dataset_id`。来源缺失时返回 502，保留原模型选择。已登记模型再次激活时，可据实验元信息修正历史登记值。

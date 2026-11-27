@@ -10,6 +10,9 @@ public final class TrainingData {
                              Double learningRate, String optimizer, String scheduler, Long seed, String experimentName,
                              String modelName, String baseModelId) {}
     public record Snapshot(String id, String source, Integer epoch, Double accuracy, String file, Long sizeBytes, String createdAt) {}
+    public record DatasetImport(String datasetId, String name, String datasetVersion, List<Integer> classCounts,
+                                Integer trainCount, Integer validationCount, Integer duplicateCount, List<DatasetPreview> previews) {}
+    public record DatasetPreview(Integer label, String pngBase64) {}
     public record Job(String id, String name, Long ownerId, String ownerName, String status,
                       String createdAt, String updatedAt, String startedAt, String finishedAt, String pausedAt,
                       Parameters parameters, Map<String,Object> config, String datasetName,

@@ -9,6 +9,18 @@ import java.io.ByteArrayOutputStream
 
 object InkRenderer {
     const val WIDTH_RATIO = 0.045f
+
+    internal fun digitPng(digit: DigitInk): ByteArray {
+        val bounds = digit.bounds
+        val span = maxOf(bounds.right - bounds.left, bounds.bottom - bounds.top)
+        val scale = .9f / maxOf(span, .9f)
+        val centerX = (bounds.left + bounds.right) / 2
+        val centerY = (bounds.top + bounds.bottom) / 2
+        return png(digit.strokes.map { stroke ->
+            stroke.map { point -> InkPoint(.5f + (point.x - centerX) * scale, .5f + (point.y - centerY) * scale) }
+        })
+    }
+
     fun png(strokes: List<List<InkPoint>>, size: Int = 320, width: Int = size): ByteArray {
         require(strokes.isNotEmpty()) { "请先手写一个数字" }
         val bitmap = Bitmap.createBitmap(width, size, Bitmap.Config.ARGB_8888)

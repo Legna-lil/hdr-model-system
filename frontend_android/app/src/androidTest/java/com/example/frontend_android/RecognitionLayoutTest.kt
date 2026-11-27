@@ -117,7 +117,7 @@ class RecognitionLayoutTest {
 
     @Test fun sequenceDashboardKeepsLargeGaugesAndAllowsSelectingEveryPosition() {
         val digits = (0..7).map { digit -> Prediction(digit, 1f, List(10) { if (it==digit) 1f else 0f }, "layout-fixture-model") }
-        val state = RecognitionState(sequence = true, result = digits.first().copy(text = "01234567", digits = digits))
+        val state = RecognitionState(mode = RecognitionMode.SEQUENCE, result = digits.first().copy(text = "01234567", digits = digits))
         compose.setContent {
             Frontend_androidTheme(dynamicColor = false) {
                 Column(Modifier.fillMaxSize()) {
@@ -142,5 +142,35 @@ class RecognitionLayoutTest {
         compose.onNodeWithText("第8位 ▾").assertIsDisplayed()
         compose.onNodeWithTag("gauge-7").assertContentDescriptionEquals("预测数字7，概率100.00%")
         screenshot("sequence-dashboard.png")
+    }
+
+    @Test fun liveCanvasKeepsOrderedPreviewAndFinishVisibleWithoutScrolling() {
+        val state = RecognitionState(
+            mode = RecognitionMode.LIVE,
+            strokes = listOf(listOf(InkPoint(.8f, .2f)), listOf(InkPoint(.2f, .8f))),
+            liveDigits = listOf(8, 2, null, 7, 6, 4, 2, 0)
+        )
+        compose.setContent {
+            Frontend_androidTheme(dynamicColor = false) {
+                Column(Modifier.fillMaxSize()) {
+                    Text("实时模式布局测试", Modifier.height(160.dp))
+                    Box(Modifier.weight(1f)) {
+                        RecognitionWorkspace(state, {}, {}, {}, {}) { modifier ->
+                            HandwritingPad(state.strokes, { _, _ -> }, { _, _ -> }, {}, {}, modifier, live = true)
+                        }
+                    }
+                    NavigationBar(Modifier.testTag("test-navigation")) { Text("数字识别  识别历史  我的") }
+                }
+            }
+        }
+        compose.onNodeWithTag("recognition-workspace").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.ScrollBy))
+        val pad = compose.onNodeWithTag("handwriting-pad").fetchSemanticsNode().boundsInRoot
+        assertEquals(pad.width, pad.height, 1f)
+        compose.onNodeWithText("撤销").assertIsDisplayed()
+        compose.onNodeWithText("清空").assertIsDisplayed()
+        compose.onNodeWithText("完成识别").assertIsDisplayed().assertIsEnabled()
+        val preview = compose.onNodeWithText("82·76420").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val navigation = compose.onNodeWithTag("test-navigation").fetchSemanticsNode().boundsInRoot
+        assertTrue(preview.bottom <= navigation.top)
     }
 }

@@ -9,10 +9,17 @@ public final class SequenceRecordMigration {
     public static void migrate(DataSource source) throws SQLException {
         try (var connection = source.getConnection(); var statement = connection.createStatement()) {
             boolean exists = false;
+            boolean hasSubmissionId = false;
             try (var columns = statement.executeQuery("PRAGMA table_info(recognition_record)")) {
-                while (columns.next()) if ("predicted_text".equals(columns.getString("name"))) exists = true;
+                while (columns.next()) {
+                    String name = columns.getString("name");
+                    if ("predicted_text".equals(name)) exists = true;
+                    if ("submission_id".equals(name)) hasSubmissionId = true;
+                }
             }
             if (!exists) statement.execute("ALTER TABLE recognition_record ADD COLUMN predicted_text TEXT NULL");
+            if (!hasSubmissionId) statement.execute("ALTER TABLE recognition_record ADD COLUMN submission_id TEXT NULL");
+            statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_recognition_submission ON recognition_record (user_id, submission_id)");
             record Average(long id, double value) {}
             var updates = new java.util.ArrayList<Average>();
             var mapper = new tools.jackson.databind.ObjectMapper();

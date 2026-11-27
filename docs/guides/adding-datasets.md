@@ -1,6 +1,19 @@
 # 新增手写数字数据集指南
 
-当前已注册 **MNIST** 和 **EMNIST MNIST（`emnist_mnist`）**，两者与 LeNet 兼容。网页在线训练使用本地文件。EMNIST Digits 是另一份子集，下面的 `custom_digits` 也是扩展示例。
+内置数据集为 **MNIST** 和 **EMNIST MNIST（`emnist_mnist`）**，均可用于 LeNet 和 Small CNN。PC 模型训练页支持当前账号导入手写数字图片。EMNIST Digits 是另一份子集，本文后面的 `custom_digits` 是通过代码接入 Parquet 的独立扩展示例。
+
+## 通过网页导入自定义数据集
+
+1. 登录 PC 网页，打开「模型训练 → 数据与模型 → 导入自定义数据集」，下载 ZIP 目录模板。
+2. 在 `0/` 到 `9/` 各目录直接放入对应数字的 PNG 或 JPEG，每张图片只写一个数字。每类至少需要两张去重后的有效图片。可以将十个类别目录放在同一个外层文件夹下再压缩。
+3. 填写名称并选择 ZIP，点击「预检 ZIP」。检查每类样本数、处理后的缩略图、去重数和实际划分数量。
+4. 点击「确认导入」。网页刷新训练选项并选中已导入的数据集，可以用 LeNet 或 Small CNN 开始训练。首次检查流程可设 1 个 Epoch。
+
+ZIP 上限为 10 MiB，解压后总量上限为 80 MiB，最多 4,000 个条目。图片宽高各不超过 1,024 像素，总像素数不超过 1 亿。导入时读取图像而非将路径解压到磁盘，校验实际编码、标签、空白图和重复。标准化像素完全相同且标签相同的图片合并，标签冲突会拒绝导入。标签由用户选定的目录给出，预检缩略图供人工核对。
+
+Python 使用与推理一致的裁切、灰度化和居中逻辑生成单通道 28×28 图像。固定划分种子，按类别约 80/20 分为训练和验证，每类至少留一张验证图；实际比例取决于样本数量。均值和标准差只从训练划分计算。训练监控将上传数据集的评估显示为验证结果。兼容接口仍使用原来的 `testLoss`、`testAccuracy` 字段，这些值用于选最佳轮次。需要可报告的独立测试成绩时应另备测试样本。
+
+导入的数据保存在 `model-service/.runtime/uploaded-datasets/custom_<id>/`，包括 `index.json`、`train.npz` 和 `validation.npz`。这是本地持久目录，已由现有 Git 忽略规则排除，应与账号数据库一起保留。服务重启后仍可使用。相同账号以相同名称再次导入相同处理结果时复用数据集 ID。训练配置和实验详情记录数据集 ID 与版本。训练下拉只显示当前账号的上传，其他账号无法提交使用该数据集的任务。
 
 ## 已接入的 EMNIST MNIST
 
@@ -18,11 +31,12 @@
 | --- | --- |
 | `model-service/src/mnist_lenet/datasets.py` | `DATASETS`、`register_dataset(metadata, loader, default_data, split_files)`、`dataset_info()`、`dataset_catalog()`；注册描述、加载函数和本地文件 |
 | `model-service/src/mnist_lenet/data.py` | 原 `ParquetMNIST`、`build_transform()`、`_build_mnist_dataloaders()`；`build_dataloaders(cfg)` 按 `data.dataset_id` 分发 |
+| `model-service/src/mnist_lenet/uploaded_datasets.py` | ZIP 预检、单图标准化、版本保存和训练/验证加载 |
 | `model-service/src/mnist_lenet/models.py` | `register_model(name, capabilities=...)`、`build_model()`、`model_capabilities()`、`check_compatibility(dataset, model)` |
 | `model-service/configs/default.yaml` | 原默认配置，未修改；MNIST 注册的归一化和默认加载配置也从此读取 |
 | `model-service/src/mnist_lenet/training_config.py` | `training_options()`、`validate_options()`、`validate_training_config()`、`to_yaml_config()`；统一约束、扁平参数与原 YAML 适配 |
 | `model-service/scripts/train.py` | 保留 `--config`、`--set`、`--resume`；读取并校验配置后调用原加载器和 Trainer |
-| `model-service/api/main.py` | 只读 `GET /datasets`、`/model-types`、`/training/options` |
+| `model-service/api/main.py` | 内置数据与模型查询、按账号过滤的 `/training/options`、供本地网关调用的 ZIP 导入 |
 | `backend/src/main/java/com/hdr/backend/service/ExperimentService.java` | `trainingOptions()` 查询 Python，不维护数据集或默认值副本 |
 | `backend/src/main/java/com/hdr/backend/dto/TrainingOptions.java` | 训练选项传输结构 |
 | `frontend/src/api/index.js` | `getTrainingOptions()` 请求 `/api/training/options` |

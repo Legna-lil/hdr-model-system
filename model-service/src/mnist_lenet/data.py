@@ -88,8 +88,6 @@ def _build_mnist_dataloaders(cfg: dict):
 
 
 def build_dataloaders(cfg: dict):
-    from .datasets import DATASETS
+    from .datasets import dataset_entry
     dataset_id = cfg["data"].get("dataset_id", "mnist")
-    if dataset_id not in DATASETS:
-        raise ValueError(f"未注册的数据集: {dataset_id}")
-    return DATASETS[dataset_id]["loader"](cfg)
+    return dataset_entry(dataset_id)["loader"](cfg)

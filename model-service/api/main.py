@@ -6,7 +6,7 @@ import threading
 import os
 import tempfile
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, ConfigDict
 import torch
@@ -15,6 +15,7 @@ from mnist_lenet.inference import Predictor
 from mnist_lenet.datasets import dataset_catalog
 from mnist_lenet.models import model_capabilities
 from mnist_lenet.training_config import training_options
+from mnist_lenet.uploaded_datasets import DatasetLimitError, import_dataset
 if __package__:
     from .experiments import ExperimentRepository, DELETED_MODEL_MARKER
     from .training_jobs import JobManager
@@ -63,6 +64,29 @@ def predict_sequence(request: Request, file: UploadFile = File(...), modelId: st
             return recognize_sequence(selected_predictor(request, modelId), image, modelId)
     except (ValueError, OSError, Image.DecompressionBombError) as error:
         raise HTTPException(400, str(error)) from None
+
+
+@app.post('/predict-ordered')
+def predict_ordered(request: Request, files: list[UploadFile] = File(...), modelId: str = Form('lenet-mnist-001')):
+    if not 1 <= len(files) <= 8:
+        raise HTTPException(400, '请按书写顺序提交 1–8 张单数字图片')
+    predictor = selected_predictor(request, modelId)
+    digits = []
+    for file in files:
+        if file.content_type != 'image/png':
+            raise HTTPException(400, '仅支持 PNG 图片')
+        content = file.file.read(256 * 1024 + 1)
+        if len(content) > 256 * 1024:
+            raise HTTPException(413, '单张图片不能超过 256 KB')
+        try:
+            with Image.open(io.BytesIO(content)) as image:
+                if image.format != 'PNG' or max(image.size) > 512:
+                    raise ValueError('请上传宽高不超过 512 像素的 PNG 图片')
+                result = predictor.predict(image)
+                digits.append({**result, 'modelId': modelId})
+        except (ValueError, OSError, Image.DecompressionBombError) as error:
+            raise HTTPException(400, f'第 {len(digits) + 1} 位图片不可识别') from error
+    return {'text': ''.join(str(digit['prediction']) for digit in digits), 'digits': digits, 'modelId': modelId}
 
 
 class Prediction(BaseModel):
@@ -166,8 +190,21 @@ def model_types():
 
 
 @app.get("/training/options")
-def options():
-    return training_options()
+def options(ownerId: int | None = Query(None, gt=0)):
+    return training_options(ownerId)
+
+
+@app.post("/training/datasets")
+def upload_dataset(file: UploadFile = File(...), name: str = Form(...),
+                   validateOnly: bool = Form(True), ownerId: int = Form(..., gt=0)):
+    if Path(file.filename or "").suffix.lower() != ".zip":
+        raise HTTPException(400, "请选择 ZIP 数据集")
+    try:
+        return import_dataset(file.file, name, ownerId, validateOnly)
+    except DatasetLimitError as error:
+        raise HTTPException(413, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
 
 
 def jobs(request: Request):

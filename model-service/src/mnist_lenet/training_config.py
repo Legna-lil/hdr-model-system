@@ -4,7 +4,7 @@ import math
 import re
 
 from .config import load_config
-from .datasets import DATASETS, DEFAULT_CONFIG, dataset_catalog, dataset_info
+from .datasets import DEFAULT_CONFIG, dataset_catalog, dataset_entry, dataset_info
 from .models import model_capabilities, check_compatibility
 
 OPTIMIZERS = ("adam", "adamw", "sgd")
@@ -32,7 +32,7 @@ def config_values(cfg: dict, *, legacy_dataset="mnist"):
             "modelName": cfg.get("model", {}).get("display_name")}
 
 
-def validate_options(values: dict, *, cache_dir=None):
+def validate_options(values: dict, *, cache_dir=None, owner_id=None):
     values = dict(values)
     for field in ("experimentName", "modelName"):
         if values.get(field) == "":
@@ -50,7 +50,7 @@ def validate_options(values: dict, *, cache_dir=None):
         raise ValueError("不支持的 optimizer")
     if values.get("scheduler") not in SCHEDULERS:
         raise ValueError("不支持的 scheduler")
-    dataset = dataset_info(values.get("datasetId"), cache_dir=cache_dir)
+    dataset = dataset_info(values.get("datasetId"), cache_dir=cache_dir, owner_id=owner_id)
     model = next((m for m in model_capabilities() if m["modelType"] == values.get("modelType")), None)
     if model is None:
         raise ValueError("未注册的模型架构")
@@ -82,10 +82,10 @@ def validate_training_config(cfg: dict):
     return values
 
 
-def to_yaml_config(values: dict, base: dict | None = None):
-    values = validate_options(copy.deepcopy(values))
+def to_yaml_config(values: dict, base: dict | None = None, *, owner_id=None):
+    values = validate_options(copy.deepcopy(values), owner_id=owner_id)
     cfg = copy.deepcopy(base) if base is not None else load_config(DEFAULT_CONFIG)
-    entry = DATASETS[values["datasetId"]]
+    entry = dataset_entry(values["datasetId"], owner_id)
     cfg["data"] = {**entry["default_data"], "dataset_id": values["datasetId"], "batch_size": values["batchSize"]}
     cfg["model"].update(name=values["modelType"], num_classes=entry["metadata"]["numClasses"])
     cfg["model"].pop("display_name", None)
@@ -100,8 +100,8 @@ def to_yaml_config(values: dict, base: dict | None = None):
     return cfg
 
 
-def training_options():
-    datasets, models = dataset_catalog(), model_capabilities()
+def training_options(owner_id=None):
+    datasets, models = dataset_catalog(owner_id), model_capabilities()
     return {"datasets": datasets, "modelTypes": models,
             "compatibility": [check_compatibility(d, m) for d in datasets for m in models],
             "defaults": config_values(load_config(DEFAULT_CONFIG)), "constraints": copy.deepcopy(CONSTRAINTS),

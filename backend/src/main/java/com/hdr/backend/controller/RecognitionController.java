@@ -3,6 +3,7 @@ package com.hdr.backend.controller;
 import com.hdr.backend.common.ApiResponse;
 import com.hdr.backend.dto.AuthData.AuthUserInfo;
 import com.hdr.backend.dto.Prediction;
+import com.hdr.backend.dto.SequencePrediction;
 import com.hdr.backend.repository.RecognitionRecordRepository;
 import com.hdr.backend.service.RecognitionService;
 import org.springframework.http.HttpStatus;
@@ -10,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/recognition")
@@ -34,6 +36,23 @@ public class RecognitionController {
             @RequestAttribute("authUser") AuthUserInfo user) {
         if (!clientType.equals("WEB") && !clientType.equals("ANDROID")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"客户端来源不合法");
         return new ApiResponse<>(200,"数字串识别完成",false,service.predictSequence(file,user.id(),clientType));
+    }
+
+    @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<Prediction> preview(@RequestParam("file") MultipartFile file,
+                                          @RequestAttribute("authUser") AuthUserInfo user) {
+        return new ApiResponse<>(200, "实时识别预览", false, service.preview(file, user.id()));
+    }
+
+    @PostMapping(value = "/predict-ordered", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<SequencePrediction> ordered(@RequestParam("files") List<MultipartFile> files,
+            @RequestParam(required = false) String submissionId,
+            @RequestHeader(value = "X-Client-Type", defaultValue = "WEB") String clientType,
+            @RequestAttribute("authUser") AuthUserInfo user) {
+        if (!clientType.equals("WEB") && !clientType.equals("ANDROID"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "客户端来源不合法");
+        SequencePrediction result = service.predictOrdered(files, user.id(), clientType, submissionId);
+        return new ApiResponse<>(200, Boolean.FALSE.equals(result.historySaved()) ? "识别完成，但历史保存失败" : "实时数字串识别完成", false, result);
     }
 
     @GetMapping("/records")

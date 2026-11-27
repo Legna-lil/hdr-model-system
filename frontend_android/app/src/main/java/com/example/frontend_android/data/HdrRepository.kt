@@ -44,9 +44,10 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
     }
     suspend fun clearHistory() { call(sessions.state.value, "/api/recognition/records", "DELETE") }
     private suspend fun call(snapshot: Session, path: String, method: String = "GET", json: JSONObject? = null,
-                             png: ByteArray? = null, authenticated: Boolean = true): Any? {
+                             pngs: List<ByteArray> = emptyList(), authenticated: Boolean = true,
+                             submissionId: String? = null): Any? {
         try {
-            val result = api.request(snapshot, path, method, json, png, authenticated)
+            val result = api.request(snapshot, path, method, json, pngs, authenticated, submissionId)
             sessions.checkCurrent(snapshot)
             return result
         } catch (e: ApiException) {
@@ -88,16 +89,29 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
     }
     suspend fun predict(png: ByteArray, sequence: Boolean = false): Prediction {
         if (sequence) {
-            val value = call(sessions.state.value, "/api/recognition/predict-sequence", "POST", png = png) as JSONObject
-            val array = value.getJSONArray("digits")
-            val digits = (0 until array.length()).map { parsePrediction(array.getJSONObject(it)) }
-            val text = value.getString("text")
-            val model = value.getString("modelId")
-            require(text.matches(Regex("[0-9]{1,8}")) && digits.joinToString("") { it.digit.toString() } == text && digits.all { it.modelId == model }) { "数字串响应不合法" }
-            return digits.first().copy(text = text, digits = digits, historySaved = value.getBoolean("historySaved"))
+            val value = call(sessions.state.value, "/api/recognition/predict-sequence", "POST", pngs = listOf(png)) as JSONObject
+            return parseSequence(value)
         }
-        val value = call(sessions.state.value, Endpoints.PREDICT, "POST", png = png) as JSONObject
+        val value = call(sessions.state.value, Endpoints.PREDICT, "POST", pngs = listOf(png)) as JSONObject
         return parsePrediction(value)
+    }
+    suspend fun preview(snapshot: Session, png: ByteArray): Prediction {
+        val value = call(snapshot, Endpoints.PREVIEW, "POST", pngs = listOf(png)) as JSONObject
+        return parsePrediction(value)
+    }
+    suspend fun predictOrdered(snapshot: Session, pngs: List<ByteArray>, submissionId: String): Prediction {
+        val value = call(snapshot, Endpoints.PREDICT_ORDERED, "POST", pngs = pngs, submissionId = submissionId) as JSONObject
+        return parseSequence(value).also {
+            require(it.digits.size == pngs.size) { "数字串响应位数不匹配" }
+        }
+    }
+    private fun parseSequence(value: JSONObject): Prediction {
+        val array = value.getJSONArray("digits")
+        val digits = (0 until array.length()).map { parsePrediction(array.getJSONObject(it)) }
+        val text = value.getString("text")
+        val model = value.getString("modelId")
+        require(text.matches(Regex("[0-9]{1,8}")) && digits.joinToString("") { it.digit.toString() } == text && digits.all { it.modelId == model }) { "数字串响应不合法" }
+        return digits.first().copy(text = text, digits = digits, historySaved = value.getBoolean("historySaved"))
     }
     private fun parsePrediction(value: JSONObject): Prediction {
         val array = value.getJSONArray("probabilities")

@@ -1,5 +1,6 @@
 package com.hdr.backend.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
 
@@ -11,7 +12,11 @@ public record TrainingOptions(List<Dataset> datasets, List<ModelType> modelTypes
     public record Dataset(String datasetId, String name, String description, String taskType,
                           List<Integer> inputShape, Integer numClasses, List<String> classNames,
                           Map<String, List<Double>> normalization, Map<String, Object> preprocessing,
-                          List<String> supportedSplits, String availability, String datasetVersion) {}
+                          List<String> supportedSplits, String availability, String datasetVersion,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) String source,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> classCounts,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer trainCount,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer validationCount) {}
     public record ModelType(String modelType, String name, String description, Integer inputChannels,
                             List<Integer> inputSize, Integer numClasses, List<String> supportedTaskTypes,
                             Map<String, Object> requiredPreprocessing, String availability) {}

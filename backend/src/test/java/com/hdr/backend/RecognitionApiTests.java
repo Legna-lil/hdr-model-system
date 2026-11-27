@@ -37,11 +37,19 @@ class RecognitionApiTests extends AuthenticatedApiTest {
             upgradeHeader.set(exchange.getRequestHeaders().getFirst("Upgrade"));
             String requestBody = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             forwarded.set(requestBody);
-            if (!requestBody.contains("image-fixture") || !requestBody.contains("name=\"file\"")) { exchange.sendResponseHeaders(400, -1); exchange.close(); return; }
+            boolean ordered = exchange.getRequestURI().getPath().equals("/predict-ordered");
+            if (!requestBody.contains("image-fixture") || !requestBody.contains(ordered ? "name=\"files\"" : "name=\"file\"")) { exchange.sendResponseHeaders(400, -1); exchange.close(); return; }
             String result = "{\"prediction\":7,\"confidence\":0.9,\"probabilities\":[0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.9,0.02,0.01],\"modelId\":\"" + model.get() + "\"}";
             if (exchange.getRequestURI().getPath().equals("/predict-sequence")) {
                 String zero = "{\"prediction\":0,\"confidence\":1,\"probabilities\":[1,0,0,0,0,0,0,0,0,0],\"modelId\":\"lenet-mnist-001\",\"box\":[%d,0,%d,20]}";
                 result = "{\"text\":\"00\",\"modelId\":\"lenet-mnist-001\",\"digits\":[" + zero.formatted(0,10).replace("\"confidence\":1", "\"confidence\":0.6").replace("[1,0,0,0,0,0,0,0,0,0]", "[0.6,0.4,0,0,0,0,0,0,0,0]") + "," + zero.formatted(20,30) + "]}";
+            }
+            if (ordered) {
+                result = """
+                    {"text":"07","modelId":"lenet-mnist-001","digits":[
+                     {"prediction":0,"confidence":0.7,"probabilities":[0.7,0.3,0,0,0,0,0,0,0,0],"modelId":"lenet-mnist-001"},
+                     {"prediction":7,"confidence":0.9,"probabilities":[0.1,0,0,0,0,0,0,0.9,0,0],"modelId":"lenet-mnist-001"}]}
+                    """;
             }
             byte[] content = result.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -144,6 +152,32 @@ class RecognitionApiTests extends AuthenticatedApiTest {
         assertThat(jdbc.queryForObject("SELECT predicted_text FROM recognition_record WHERE user_id=?",String.class,uid)).isEqualTo("00");
         assertThat(jdbc.queryForObject("SELECT confidence FROM recognition_record WHERE user_id=?",Double.class,uid)).isEqualTo(0.8);
     }
+    @Order(9) @Test void previewsDoNotSaveHistoryAndOrderedRetriesSaveExactlyOnce() throws Exception {
+        assertThat(predict("image/png", "image-fixture", "ANDROID", "/preview").statusCode()).isEqualTo(200);
+        long uid = auth.authenticate("Bearer " + token).id();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recognition_record WHERE user_id=?", Integer.class, uid)).isZero();
+        String submission = java.util.UUID.randomUUID().toString();
+        String body = "--boundary\r\nContent-Disposition: form-data; name=\"submissionId\"\r\n\r\n" + submission + "\r\n";
+        for (int digit : new int[]{0, 7}) {
+            body += "--boundary\r\nContent-Disposition: form-data; name=\"files\"; filename=\"digit.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\nimage-fixture-" + digit + "\r\n";
+        }
+        body += "--boundary--\r\n";
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/recognition/predict-ordered"))
+            .header("Authorization", "Bearer " + token).header("X-Client-Type", "ANDROID")
+            .header("Content-Type", "multipart/form-data; boundary=boundary")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var client = HttpClient.newHttpClient();
+        var initial = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(initial.statusCode()).withFailMessage(initial.body()).isEqualTo(200);
+        assertThat((String) JsonPath.read(initial.body(), "$.data.text")).isEqualTo("07");
+        assertThat((Boolean) JsonPath.read(initial.body(), "$.data.historySaved")).isTrue();
+        assertThat(forwarded.get().indexOf("image-fixture-0")).isLessThan(forwarded.get().indexOf("image-fixture-7"));
+        assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo(initial.body());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recognition_record WHERE user_id=?", Integer.class, uid)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT confidence FROM recognition_record WHERE user_id=?", Double.class, uid)).isEqualTo(0.8);
+    }
+
     @Order(99) @Test void unavailablePythonReturns503WithoutPrediction() throws Exception {
         python.stop(0);
         var response = predict("image/png", "image-fixture");

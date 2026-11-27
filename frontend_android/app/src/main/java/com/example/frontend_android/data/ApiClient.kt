@@ -14,7 +14,8 @@ import java.util.UUID
 /** A small transport boundary; replace it without changing screens or feature state. */
 class ApiClient {
     suspend fun request(session: Session, path: String, method: String = "GET", json: JSONObject? = null,
-                        png: ByteArray? = null, authenticated: Boolean = true): Any? = withContext(Dispatchers.IO) {
+                        pngs: List<ByteArray> = emptyList(), authenticated: Boolean = true,
+                        submissionId: String? = null): Any? = withContext(Dispatchers.IO) {
         val connection = URI(session.server + path).toURL().openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
@@ -26,15 +27,22 @@ class ApiClient {
                 val token = session.token ?: throw ApiException(401, "请先登录")
                 connection.setRequestProperty("Authorization", "Bearer $token")
             }
-            if (png != null) {
+            if (pngs.isNotEmpty()) {
                 connection.setRequestProperty("X-Client-Type", "ANDROID")
                 val boundary = "hdr-${UUID.randomUUID()}"
+                val field = if (path == Endpoints.PREDICT_ORDERED) "files" else "file"
                 connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 connection.doOutput = true
                 connection.outputStream.use { output ->
-                    output.write(("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"digit.png\"\r\nContent-Type: image/png\r\n\r\n").toByteArray())
-                    output.write(png)
-                    output.write("\r\n--$boundary--\r\n".toByteArray())
+                    submissionId?.let {
+                        output.write("--$boundary\r\nContent-Disposition: form-data; name=\"submissionId\"\r\n\r\n$it\r\n".toByteArray())
+                    }
+                    pngs.forEach { png ->
+                        output.write("--$boundary\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"digit.png\"\r\nContent-Type: image/png\r\n\r\n".toByteArray())
+                        output.write(png)
+                        output.write("\r\n".toByteArray())
+                    }
+                    output.write("--$boundary--\r\n".toByteArray())
                 }
             } else if (json != null) {
                 val body = json.toString().toByteArray(Charsets.UTF_8)

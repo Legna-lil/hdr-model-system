@@ -60,7 +60,9 @@ public class ExperimentService {
     }
     public List<Task> tasks(AuthUserInfo user) { return Arrays.stream(fetch("/experiments", Task[].class))
         .filter(task -> visible(task.ownerId(),user) && (!"online".equals(task.kind()) || task.ownerId()!=null || "ADMIN".equals(user.role()))).toList(); }
-    public TrainingOptions trainingOptions() { return fetch("/training/options", TrainingOptions.class); }
+    public TrainingOptions trainingOptions(AuthUserInfo user) {
+        return fetch("/training/options?ownerId=" + user.id(), TrainingOptions.class);
+    }
     public List<Model> models(AuthUserInfo user) {
         String current = selections.current(user.id());
         return Arrays.stream(fetch("/models", Model[].class)).filter(model -> visible(model.ownerId(),user))

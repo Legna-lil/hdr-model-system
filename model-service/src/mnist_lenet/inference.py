@@ -10,7 +10,7 @@ from .config import load_config
 from .models import build_model
 
 
-def preprocess_image(image: Image.Image, mean: float, std: float) -> torch.Tensor:
+def centered_digit(image: Image.Image) -> Image.Image:
     if image.width > 4096 or image.height > 4096:
         raise ValueError("图片宽高不能超过 4096 像素")
     if image.mode in ("RGBA", "LA") or "transparency" in image.info:
@@ -32,8 +32,12 @@ def preprocess_image(image: Image.Image, mean: float, std: float) -> torch.Tenso
     digit = Image.fromarray((crop * 255).astype(np.uint8)).resize(size, Image.Resampling.BILINEAR)
     centered = Image.new("L", (28, 28), 0)
     centered.paste(digit, ((28 - size[0]) // 2, (28 - size[1]) // 2))
+    return centered
+
+
+def preprocess_image(image: Image.Image, mean: float, std: float) -> torch.Tensor:
     transform = transforms.Compose([transforms.ToTensor(), transforms.Normalize((mean,), (std,))])
-    return transform(centered).unsqueeze(0)
+    return transform(centered_digit(image)).unsqueeze(0)
 
 
 class Predictor:

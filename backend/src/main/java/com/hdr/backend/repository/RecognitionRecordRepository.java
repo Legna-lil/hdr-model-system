@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public class RecognitionRecordRepository {
@@ -76,6 +77,23 @@ public class RecognitionRecordRepository {
     public void insertSequence(long userId, long modelId, String clientType, String text, String details, Double confidence, long latency, int success, String errorCode) {
         jdbc.update("INSERT INTO recognition_record(user_id,model_id,client_type,predicted_text,probabilities,confidence,latency_ms,success,error_code) VALUES(?,?,?,?,?,?,?,?,?)",
             userId,modelId,clientType,text,details,confidence,latency,success,errorCode);
+    }
+
+    public record OrderedSubmission(String text, String details, String modelId) {}
+
+    public Optional<OrderedSubmission> findOrderedSubmission(long userId, String submissionId) {
+        return jdbc.query("SELECT r.predicted_text,r.probabilities,m.version FROM recognition_record r "
+                + "JOIN model m ON m.id=r.model_id WHERE r.user_id=? AND r.submission_id=?",
+            (rs, row) -> new OrderedSubmission(rs.getString("predicted_text"), rs.getString("probabilities"), rs.getString("version")),
+            userId, submissionId).stream().findFirst();
+    }
+
+    public boolean insertOrdered(long userId, long modelId, String clientType, String text, String details,
+                                 double confidence, long latency, String submissionId) {
+        return jdbc.update("INSERT INTO recognition_record(user_id,model_id,client_type,predicted_text,probabilities,"
+                + "confidence,latency_ms,success,submission_id) VALUES(?,?,?,?,?,?,?,1,?) "
+                + "ON CONFLICT(user_id,submission_id) DO NOTHING",
+            userId, modelId, clientType, text, details, confidence, latency, submissionId) == 1;
     }
 
     public int deleteForUser(long userId) {

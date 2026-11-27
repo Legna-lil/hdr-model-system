@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun HandwritingPad(strokes: List<List<InkPoint>>, onBegin: (Float, Float) -> Unit,
                    onMove: (Float, Float) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit,
-                   modifier: Modifier = Modifier, sequence: Boolean = false) {
+                   modifier: Modifier = Modifier, sequence: Boolean = false, live: Boolean = false) {
     val begin by rememberUpdatedState(onBegin)
     val move by rememberUpdatedState(onMove)
     val end by rememberUpdatedState(onEnd)
@@ -34,8 +34,14 @@ fun HandwritingPad(strokes: List<List<InkPoint>>, onBegin: (Float, Float) -> Uni
     Canvas(modifier.testTag("handwriting-pad").clip(shape)
         .background(Color(0xFFFFFCF4))
         .border(1.dp, Color(0xFFD2C3EC), shape)
-        .semantics { contentDescription = if (sequence) "手写画布，单行写1到8位数字" else "手写画布，请用手指书写一个0到9数字" }
-        .pointerInput(Unit) {
+        .semantics {
+            contentDescription = when {
+                live -> "实时手写画布，依次写 1 到 8 位数字"
+                sequence -> "手写画布，单行写1到8位数字"
+                else -> "手写画布，请用手指书写一个0到9数字"
+            }
+        }
+        .pointerInput(sequence, live) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 down.consume()

@@ -15,13 +15,38 @@ http.interceptors.response.use(response => { if (response.data.code !== 200) ret
 })
 export const api = { health:()=>http.get('/health'), dashboard:()=>http.get('/dashboard/summary', { timeout: 25000 }), models:()=>http.get('/models'), tasks:()=>http.get('/training/tasks'), task:id=>http.get('/training/tasks/'+encodeURIComponent(id)), users:search=>http.get('/users',{params:{search}}), statistics:scope=>http.get('/statistics/summary', { params: { scope } }), register:data=>http.post('/auth/register', data), login:data=>http.post('/auth/login', data) }
 
-export function predictDigit(file, signal, sequence = false) {
+function uploadDigit(path, file, signal) {
   const form = new FormData()
   form.append('file', file, 'digit.png')
-  return http.post(sequence ? '/recognition/predict-sequence' : '/recognition/predict', form, { signal, timeout: 20000 })
+  return http.post(path, form, { signal, timeout: 20000 })
+}
+
+export function predictDigit(file, signal, sequence = false) {
+  return uploadDigit(sequence ? '/recognition/predict-sequence' : '/recognition/predict', file, signal)
+}
+
+export const previewDigit = (file, signal) => uploadDigit('/recognition/preview', file, signal)
+
+export function predictOrderedDigits(files, submissionId, signal) {
+  const form = new FormData()
+  for (const [index, file] of files.entries()) form.append('files', file, `digit-${index + 1}.png`)
+  form.append('submissionId', submissionId)
+  return http.post('/recognition/predict-ordered', form, { signal, timeout: 30000 })
 }
 
 export const getTrainingOptions = () => http.get('/training/options')
+export async function uploadTrainingDataset(file, name, validateOnly) {
+  const trimmedName = name.trim()
+  if (!trimmedName || trimmedName.length > 64) throw new Error('请输入 1–64 个字符的数据集名称')
+  if (!file || !/\.zip$/i.test(file.name)) throw new Error('请选择 ZIP 文件')
+  if (file.size > 10 * 1024 * 1024) throw new Error('ZIP 文件不能超过 10 MiB')
+
+  const form = new FormData()
+  form.append('file', file)
+  form.append('name', trimmedName)
+  form.append('validateOnly', String(validateOnly))
+  return http.post('/training/datasets', form, { timeout: 60000 })
+}
 export const getCurrentUser = () => http.get('/auth/me')
 export const getRecognitionRecords = (page, size, filters = {}) => {
   const params = { page, size }

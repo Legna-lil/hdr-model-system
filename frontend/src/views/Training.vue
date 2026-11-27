@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import RemoteState from '../components/RemoteState.vue'
 import SourceMark from '../components/SourceMark.vue'
 import LazySelect from '../components/LazySelect.vue'
+import TrainingDatasetImport from '../components/TrainingDatasetImport.vue'
 import { useRemote } from '../composables/useRemote'
 import { getTrainingOptions, createTrainingJob, api } from '../api'
 import { compatibleModels, validateTrainingParams } from '../utils/training-options'
@@ -15,6 +16,7 @@ const { data: modelData } = useRemote(api.models)
 const form = ref()
 const router = useRouter()
 const submitting = ref(false)
+const datasetImportOpen = ref(false)
 const step = ref(0)
 const startMode = ref('scratch')
 const baseModelId = ref('')
@@ -35,7 +37,8 @@ const baseReady = computed(() => !!baseInfo.value?.dataset && !!baseInfo.value?.
 const datasetGroups = computed(() => [{
   options: (data.value?.datasets || []).map(dataset => ({
     value: dataset.datasetId,
-    label: dataset.name + (dataset.availability === 'available' ? '' : '（本地数据不可用）'),
+    label: dataset.name + (dataset.source === 'upload' ? '（自定义）' : '') +
+      (dataset.availability === 'available' ? '' : '（本地数据不可用）'),
     disabled: dataset.availability !== 'available',
   })),
 }])
@@ -111,8 +114,8 @@ const rules = computed(() => Object.fromEntries(
     }, trigger: 'change',
   }]]),
 ))
-watch(data, options => {
-  if (options) {
+watch(data, (options, previous) => {
+  if (options && !previous) {
     Object.assign(params, options.defaults, { experimentName: '', modelName: '' })
     form.value?.clearValidate()
   }
@@ -120,6 +123,17 @@ watch(data, options => {
 function changeDataset() {
   if (!compatible.value.some(m => m.modelType === params.modelType)) params.modelType = compatible.value[0]?.modelType ?? ''
   form.value?.clearValidate()
+}
+
+async function selectImportedDataset(datasetId) {
+  const options = await getTrainingOptions()
+  if (!options.datasets.some(dataset => dataset.datasetId === datasetId && dataset.availability === 'available')) {
+    throw new Error('已导入的数据集尚未出现在可用列表中')
+  }
+  data.value = options
+  params.datasetId = datasetId
+  if (startMode.value === 'scratch') changeDataset()
+  ElMessage.success('数据集已导入并选中')
 }
 
 async function validateStep(index) {
@@ -184,7 +198,11 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
 
 <template>
   <div class="page-body">
+    <TrainingDatasetImport v-model="datasetImportOpen" :select-dataset="selectImportedDataset" />
     <RemoteState :loading="loading" :error="error" :empty="empty" empty-title="没有可用的数据集或模型" @retry="reload">
+      <template #empty>
+        <el-button size="small" @click="datasetImportOpen = true">导入自定义数据集</el-button>
+      </template>
       <div v-if="data && !empty" class="wizard">
         <ol class="wizard-steps" aria-label="训练设置步骤">
           <li
@@ -235,6 +253,7 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
                 <div class="form-grid">
                   <el-form-item label="数据集" prop="datasetId">
                     <LazySelect v-model="params.datasetId" :groups="datasetGroups" @change="changeDataset" />
+                    <el-button class="dataset-import-button" size="small" @click="datasetImportOpen = true">导入自定义数据集</el-button>
                   </el-form-item>
                   <el-form-item v-if="startMode === 'scratch'" label="模型结构" prop="modelType">
                     <LazySelect v-model="params.modelType" :groups="modelTypeGroups" />
@@ -275,6 +294,10 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
                     <div><dt>类别</dt><dd class="mono">{{ selectedDataset.numClasses }} 类</dd></div>
                     <div><dt>划分</dt><dd class="mono">{{ selectedDataset.supportedSplits.join(' / ') }}</dd></div>
                     <div><dt>版本</dt><dd class="mono">{{ selectedDataset.datasetVersion ?? '未记录' }}</dd></div>
+                    <div v-if="selectedDataset.source === 'upload'">
+                      <dt>训练 / 验证样本</dt>
+                      <dd class="mono">{{ selectedDataset.trainCount }} / {{ selectedDataset.validationCount }}</dd>
+                    </div>
                     <div><dt>归一化</dt><dd class="mono">mean {{ selectedDataset.normalization.mean.join(', ') }} · std {{ selectedDataset.normalization.std.join(', ') }}</dd></div>
                   </dl>
                 </section>
@@ -479,6 +502,10 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
   margin-top: 3px;
   font-size: 11.5px;
   color: var(--ink-3);
+}
+
+.dataset-import-button {
+  margin-top: 6px;
 }
 
 .step-note {

@@ -1,13 +1,15 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api, activateModel, predictDigit } from '../api'
+import { api, activateModel, predictDigit, predictOrderedDigits, previewDigit } from '../api'
 import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
+import { MAX_ORDERED_DIGITS, useOrderedRecognition } from '../composables/useOrderedRecognition.js'
 import SourceMark from '../components/SourceMark.vue'
 import AppIcon from '../components/AppIcon.vue'
 import LazySelect from '../components/LazySelect.vue'
 import { validateUpload, imagePlacement } from '../utils/image-upload.js'
+import { paintOrderedStroke, renderOrderedDigit } from '../utils/ordered-ink.js'
 
 const canvas = ref(null)
 const loading = ref(false)
@@ -16,16 +18,27 @@ const error = ref('')
 const imageInput = ref(null)
 const importing = ref(false)
 const uploaded = ref(false)
-const sequence = ref(false)
+const mode = ref('single')
+const sequence = computed(() => mode.value === 'sequence')
+const ordered = computed(() => mode.value === 'ordered')
 const sequenceResult = ref(null)
 const selectedDigitIndex = ref(0)
 const eraser = ref(false)
+const live = useOrderedRecognition(previewDigit, renderOrderedDigit)
+const liveGroups = live.groups
+const liveStroke = shallowRef(null)
+const liveText = computed(() => liveGroups.value.map(group => (
+  group.prediction?.prediction ?? (group.previewState === 'failed' ? '?' : '…')
+)).join(''))
+const previewFailed = computed(() => liveGroups.value.some(group => group.previewState === 'failed'))
+let submissionId = null
+let active = true
 const inputWidth = computed(() => sequence.value ? 960 : 320)
 async function changeMode() {
   invalidate()
   await nextTick()
+  if (!active) return
   context = canvas.value.getContext('2d')
-  applyBrush()
   clear()
 }
 const { data: models, loading: modelsLoading, error: modelsError, reload: reloadModels } = useRemote(api.models)
@@ -50,15 +63,19 @@ async function switchModel() {
       confirmButtonText: '确认切换', cancelButtonText: '取消',
     })
   } catch { return }
-  if (token !== auth.getToken()) return
+  if (!active || token !== auth.getToken() || loading.value || switching.value || liveStroke.value) return
   switching.value = true
   try {
     await activateModel(id)
+    if (!active) return
     invalidate()
+    submissionId = null
+    live.restartPreviews()
     await reloadModels()
+    if (!active) return
     selectedModel.value = ''
     ElMessage.success('当前账号的识别模型已切换')
-  } catch (e) { ElMessage.error(e.message) }
+  } catch (e) { if (active) ElMessage.error(e.message) }
   finally { switching.value = false }
 }
 let context, drawing = false, revision = 0, pending
@@ -94,6 +111,11 @@ function showSequenceDigit(digit, index) {
 }
 function clear() {
   invalidate()
+  live.reset()
+  const interrupted = liveStroke.value
+  liveStroke.value = null
+  if (interrupted && canvas.value.hasPointerCapture(interrupted.pointerId)) canvas.value.releasePointerCapture(interrupted.pointerId)
+  submissionId = null
   eraser.value = false
   applyBrush()
   importing.value = false
@@ -106,9 +128,21 @@ function point(e) {
   const rect = canvas.value.getBoundingClientRect()
   return [(e.clientX - rect.left) * inputWidth.value / rect.width, (e.clientY - rect.top) * 320 / rect.height]
 }
+function orderedPoint(e) {
+  return point(e).map(coordinate => Math.max(0, Math.min(320, coordinate)))
+}
 function start(e) {
   if (uploaded.value || importing.value || switching.value) return
   if (!e.isPrimary || e.button !== 0) return
+  if (ordered.value) {
+    if (loading.value || liveStroke.value) return
+    e.preventDefault()
+    canvas.value.setPointerCapture(e.pointerId)
+    live.startStroke()
+    liveStroke.value = { points: [orderedPoint(e)], start: e.timeStamp, pointerId: e.pointerId }
+    paintOrderedStroke(context, liveStroke.value.points)
+    return
+  }
   invalidate()
   applyBrush()
   drawing = true
@@ -120,11 +154,90 @@ function start(e) {
   context.stroke()
 }
 function move(e) {
+  if (ordered.value) {
+    const stroke = liveStroke.value
+    if (stroke?.pointerId !== e.pointerId) return
+    const last = stroke.points.at(-1)
+    const next = orderedPoint(e)
+    if (next[0] === last[0] && next[1] === last[1]) return
+    stroke.points.push(next)
+    paintOrderedStroke(context, [last, next])
+    return
+  }
   if (!drawing) return
   context.lineTo(...point(e))
   context.stroke()
 }
+function redrawOrdered() {
+  context.fillStyle = '#fff'
+  context.fillRect(0, 0, 320, 320)
+  for (const { strokes } of liveGroups.value) {
+    for (const { points } of strokes) paintOrderedStroke(context, points)
+  }
+}
+function endStroke(e, cancelled = false) {
+  drawing = false
+  const stroke = liveStroke.value
+  if (!ordered.value || stroke?.pointerId !== e.pointerId) return
+  if (!cancelled) move(e)
+  liveStroke.value = null
+  if (cancelled) {
+    redrawOrdered()
+    live.resume()
+    return
+  }
+  if (!live.addStroke({ points: stroke.points, start: stroke.start, end: e.timeStamp })) {
+    redrawOrdered()
+    ElMessage.warning(`实时识别最多支持 ${MAX_ORDERED_DIGITS} 位数字`)
+    return
+  }
+  submissionId = null
+  invalidate()
+}
+function undoStroke() {
+  if (loading.value || switching.value || liveStroke.value) return
+  submissionId = null
+  invalidate()
+  live.undo()
+  redrawOrdered()
+}
+
+function newSubmissionId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`
+}
+async function recognizeOrdered() {
+  if (loading.value || switching.value || liveStroke.value || !liveGroups.value.length || sequenceResult.value?.historySaved) return
+  invalidate()
+  live.stopPreviews()
+  const current = revision
+  const controller = new AbortController()
+  pending = controller
+  loading.value = true
+  try {
+    submissionId ||= newSubmissionId()
+    const files = await Promise.all(liveGroups.value.map(group => renderOrderedDigit(group.strokes)))
+    if (current !== revision) return
+    const prediction = await predictOrderedDigits(files, submissionId, controller.signal)
+    if (current === revision) {
+      sequenceResult.value = prediction
+      showSequenceDigit(prediction.digits[0], 0)
+    }
+  } catch (e) {
+    if (current === revision) {
+      error.value = e.message
+      live.flushPreviews()
+    }
+  } finally {
+    if (current === revision) { loading.value = false; pending = null }
+  }
+}
 async function recognize() {
+  if (ordered.value) return recognizeOrdered()
   if (importing.value || switching.value) return
   const pixels = context.getImageData(0, 0, inputWidth.value, 320).data
   let hasInk = false
@@ -155,7 +268,7 @@ async function recognize() {
 async function selectImage(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
-  if (!file) return
+  if (!file || ordered.value) return
   invalidate()
   const current = revision
   importing.value = true
@@ -183,7 +296,11 @@ onMounted(() => {
   applyBrush()
   clear()
 })
-onBeforeUnmount(invalidate)
+onBeforeUnmount(() => {
+  active = false
+  live.reset()
+  invalidate()
+})
 </script>
 
 <template>
@@ -198,8 +315,8 @@ onBeforeUnmount(invalidate)
           </div>
         </div>
         <div class="model-controls">
-          <LazySelect v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" :loading="modelsLoading" :disabled="switching || loading || importing" :groups="modelGroups" />
-          <el-button :loading="switching" :disabled="modelsLoading || !!modelsError || loading || importing || !selectedModel || selectedModel === currentModel?.id" @click="switchModel">切换模型</el-button>
+          <LazySelect v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" :loading="modelsLoading" :disabled="switching || loading || importing || !!liveStroke" :groups="modelGroups" />
+          <el-button :loading="switching" :disabled="modelsLoading || !!modelsError || loading || importing || !!liveStroke || !selectedModel || selectedModel === currentModel?.id" @click="switchModel">切换模型</el-button>
           <el-button :disabled="switching || modelsLoading" aria-label="刷新模型" title="刷新模型" @click="reloadModels"><AppIcon name="refresh" :size="17" /></el-button>
         </div>
       </div>
@@ -209,8 +326,10 @@ onBeforeUnmount(invalidate)
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">手写输入</h2>
-          <el-radio-group v-model="sequence" :disabled="loading || switching || importing" @change="changeMode">
-            <el-radio-button :value="false">单数字</el-radio-button><el-radio-button :value="true">数字串</el-radio-button>
+          <el-radio-group v-model="mode" aria-label="识别模式" :disabled="loading || switching || importing || !!liveStroke" @change="changeMode">
+            <el-radio-button value="single">单数字</el-radio-button>
+            <el-radio-button value="sequence">数字串</el-radio-button>
+            <el-radio-button value="ordered">实时数字串</el-radio-button>
           </el-radio-group>
         </div>
         <div class="canvas-stage">
@@ -222,17 +341,19 @@ onBeforeUnmount(invalidate)
             aria-label="手写数字输入画布"
             @pointerdown="start"
             @pointermove="move"
-            @pointerup="drawing = false"
-            @pointercancel="drawing = false"
-            @lostpointercapture="drawing = false"
+            @pointerup="endStroke"
+            @pointercancel="endStroke($event, true)"
+            @lostpointercapture="endStroke($event, true)"
           />
         </div>
         <div class="canvas-actions">
           <input ref="imageInput" type="file" accept="image/png,image/jpeg" hidden @change="selectImage" />
           <div class="canvas-secondary">
-            <el-button :loading="importing" :disabled="switching" @click="imageInput.click()">上传图片</el-button>
-            <el-button @click="clear">{{ uploaded ? '返回手写' : '清空画布' }}</el-button>
+            <el-button v-if="!ordered" :loading="importing" :disabled="switching" @click="imageInput.click()">上传图片</el-button>
+            <el-button :disabled="ordered && (loading || switching)" @click="clear">{{ uploaded ? '返回手写' : '清空画布' }}</el-button>
+            <el-button v-if="ordered" :disabled="!liveGroups.length || !!liveStroke || loading || switching" @click="undoStroke">撤销上一笔</el-button>
             <el-button
+              v-else
               :class="{ 'is-active': eraser }"
               :aria-pressed="eraser"
               :disabled="uploaded || switching || importing"
@@ -243,11 +364,18 @@ onBeforeUnmount(invalidate)
               橡皮擦
             </el-button>
           </div>
-          <el-button type="primary" :loading="loading" :disabled="importing || switching" @click="recognize">
+          <el-button v-if="ordered" type="primary" :loading="loading" :disabled="switching || !!liveStroke || !liveGroups.length || sequenceResult?.historySaved" @click="recognize">
+            {{ loading ? '正在识别' : sequenceResult?.historySaved ? '已完成' : sequenceResult?.historySaved === false ? '重试保存' : '完成识别' }}
+          </el-button>
+          <el-button v-else type="primary" :loading="loading" :disabled="importing || switching" @click="recognize">
             {{ loading ? '正在识别' : '识别数字' }}
           </el-button>
         </div>
-        <div class="panel-foot">
+        <div v-if="ordered" class="panel-foot">
+          <span>写完一位后短暂停顿，或在较远处写下一位。最多支持 {{ MAX_ORDERED_DIGITS }} 位。</span>
+          <span>完成识别后保存历史</span>
+        </div>
+        <div v-else class="panel-foot">
           <span>重新绘制或清空会取消等待并清除旧结果。</span>
           <span class="mono">图片仅用于本次推理</span>
         </div>
@@ -262,6 +390,15 @@ onBeforeUnmount(invalidate)
           </span>
         </div>
 
+        <div v-if="ordered && liveGroups.length && !result" class="panel-body">
+          <div class="sequence-output" role="status" aria-live="polite">
+            <span class="muted">实时预览</span>
+            <b class="mono">{{ liveText }}</b>
+            <p v-if="previewFailed" class="muted">问号表示该位预览失败。完成识别时会重新识别全部数字。</p>
+            <p v-else-if="liveText.includes('…')" class="muted">省略号表示该位正在等待识别。</p>
+          </div>
+        </div>
+
         <div v-if="error" class="notice" role="alert" style="margin: 16px">
           <span class="notice-mark" />
           <div><b>识别失败</b><p class="muted" style="margin-top: 2px">{{ error }}</p></div>
@@ -273,7 +410,7 @@ onBeforeUnmount(invalidate)
         </div>
 
         <div v-else-if="result" class="panel-body">
-          <el-alert v-if="result.historySaved === false" title="识别完成，但历史保存失败，请联系管理员查看后端日志。" type="warning" :closable="false" show-icon />
+          <el-alert v-if="result.historySaved === false" :title="ordered ? '识别完成，历史保存失败。可点击「重试保存」。' : '识别完成，但历史保存失败，请联系管理员查看后端日志。'" type="warning" :closable="false" show-icon />
           <div v-if="sequenceResult" class="sequence-output">
             <span class="muted">数字串</span>
             <b class="mono">{{ sequenceResult.text }}</b>
@@ -318,10 +455,10 @@ onBeforeUnmount(invalidate)
           </p>
         </div>
 
-        <div v-else class="empty recognition-empty">
+        <div v-else-if="!ordered || !liveGroups.length" class="empty recognition-empty">
           <span class="recognition-icon"><AppIcon name="recognition" :size="28" /></span>
           <b>还没有识别结果</b>
-          <p>完成手写或上传图片后，点击「识别数字」。</p>
+          <p>{{ ordered ? '在画布上逐位书写，识别结果会在这里更新。' : '完成手写或上传图片后，点击「识别数字」。' }}</p>
         </div>
       </section>
     </div>
