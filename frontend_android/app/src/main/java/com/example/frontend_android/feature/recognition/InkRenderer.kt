@@ -8,6 +8,7 @@ import android.graphics.Path
 import java.io.ByteArrayOutputStream
 
 object InkRenderer {
+    const val IMAGE_SIZE = 320
     const val WIDTH_RATIO = 0.045f
 
     internal fun digitPng(digit: DigitInk): ByteArray {
@@ -21,7 +22,7 @@ object InkRenderer {
         })
     }
 
-    fun png(strokes: List<List<InkPoint>>, size: Int = 320, width: Int = size): ByteArray {
+    fun png(strokes: List<List<InkPoint>>, size: Int = IMAGE_SIZE, width: Int = size): ByteArray {
         require(strokes.isNotEmpty()) { "请先手写一个数字" }
         val bitmap = Bitmap.createBitmap(width, size, Bitmap.Config.ARGB_8888)
         try {

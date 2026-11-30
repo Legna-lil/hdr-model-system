@@ -25,6 +25,8 @@ export function predictDigit(file, signal, sequence = false) {
   return uploadDigit(sequence ? '/recognition/predict-sequence' : '/recognition/predict', file, signal)
 }
 
+export const predictScatteredDigits = (file, signal) => uploadDigit('/recognition/predict-scattered', file, signal)
+
 export const previewDigit = (file, signal) => uploadDigit('/recognition/preview', file, signal)
 
 export function predictOrderedDigits(files, submissionId, signal) {

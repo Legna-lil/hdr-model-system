@@ -52,6 +52,16 @@ app = FastAPI(title="HDR LeNet inference", lifespan=lifespan)
 @app.post('/predict-sequence')
 def predict_sequence(request: Request, file: UploadFile = File(...), modelId: str = Form('lenet-mnist-001')):
     from mnist_lenet.sequence import recognize_sequence
+    return predict_segmented(request, file, modelId, recognize_sequence)
+
+
+@app.post('/predict-scattered')
+def predict_scattered(request: Request, file: UploadFile = File(...), modelId: str = Form('lenet-mnist-001')):
+    from mnist_lenet.scattered import recognize_scattered
+    return predict_segmented(request, file, modelId, recognize_scattered)
+
+
+def predict_segmented(request, file, model_id, recognize):
     content = file.file.read(MAX_BYTES + 1)
     if len(content) > MAX_BYTES:
         raise HTTPException(413, '图片不能超过2 MB')
@@ -62,7 +72,7 @@ def predict_sequence(request: Request, file: UploadFile = File(...), modelId: st
             if image.format != 'PNG' or max(image.size) > 4096:
                 raise ValueError('请上传宽高不超过4096的PNG图片')
             image.load()
-            return recognize_sequence(selected_predictor(request, modelId), image, modelId)
+            return recognize(selected_predictor(request, model_id), image, model_id)
     except (ValueError, OSError, Image.DecompressionBombError) as error:
         raise HTTPException(400, str(error)) from None
 

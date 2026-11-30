@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api, activateModel, predictDigit, predictOrderedDigits, previewDigit, verifyRecognition } from '../api'
+import { api, activateModel, predictDigit, predictOrderedDigits, predictScatteredDigits, previewDigit, verifyRecognition } from '../api'
 import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
 import { MAX_ORDERED_DIGITS, useOrderedRecognition } from '../composables/useOrderedRecognition.js'
@@ -23,6 +23,7 @@ const uploaded = ref(false)
 const mode = ref('single')
 const sequence = computed(() => mode.value === 'sequence')
 const ordered = computed(() => mode.value === 'ordered')
+const scattered = computed(() => mode.value === 'scattered')
 const sequenceResult = ref(null)
 const recordId = computed(() => sequenceResult.value?.recordId || result.value?.recordId || null)
 const selectedDigitIndex = ref(0)
@@ -259,13 +260,16 @@ async function recognizeOrdered() {
 }
 async function recognize() {
   if (ordered.value) return recognizeOrdered()
-  if (importing.value || switching.value) return
+  if (importing.value || switching.value || (scattered.value && drawing)) return
   const pixels = context.getImageData(0, 0, inputWidth.value, 320).data
   let hasInk = false
   for (let i = 0; i < pixels.length; i += 4) {
     if (pixels[i] < 220 || pixels[i + 1] < 220 || pixels[i + 2] < 220) { hasInk = true; break }
   }
-  if (!hasInk) { ElMessage.warning('请先在画布中书写一个数字'); return }
+  if (!hasInk) {
+    ElMessage.warning(scattered.value ? '请先书写数字或上传图片' : '请先在画布中书写一个数字')
+    return
+  }
   invalidate()
   const current = revision
   const controller = new AbortController()
@@ -275,10 +279,16 @@ async function recognize() {
     const blob = await new Promise(resolve => canvas.value.toBlob(resolve, 'image/png'))
     if (current !== revision) return
     if (!blob) throw new Error('无法生成画布图片，请重新书写')
-    const prediction = await predictDigit(blob, controller.signal, sequence.value)
+    const prediction = scattered.value
+      ? await predictScatteredDigits(blob, controller.signal)
+      : await predictDigit(blob, controller.signal, sequence.value)
     if (current === revision) {
-      sequenceResult.value = sequence.value ? prediction : null
-      result.value = sequence.value ? { ...prediction.digits[0], historySaved: prediction.historySaved } : prediction
+      if (sequence.value || scattered.value) {
+        sequenceResult.value = prediction
+        showSequenceDigit(prediction.digits[0], 0)
+      } else {
+        result.value = prediction
+      }
     }
   } catch (e) {
     if (current === revision) error.value = e.message
@@ -353,21 +363,36 @@ onBeforeUnmount(() => {
             <el-radio-button value="single">单数字</el-radio-button>
             <el-radio-button value="sequence">数字串</el-radio-button>
             <el-radio-button value="ordered">实时数字串</el-radio-button>
+            <el-radio-button value="scattered">散布识别</el-radio-button>
           </el-radio-group>
         </div>
         <div class="canvas-stage">
-          <canvas
-            ref="canvas"
-            :width="inputWidth"
-            height="320"
-            :class="{ 'is-eraser': eraser }"
-            aria-label="手写数字输入画布"
-            @pointerdown="start"
-            @pointermove="move"
-            @pointerup="endStroke"
-            @pointercancel="endStroke($event, true)"
-            @lostpointercapture="endStroke($event, true)"
-          />
+          <div class="canvas-frame" :class="{ 'is-square': !sequence }">
+            <canvas
+              ref="canvas"
+              :width="inputWidth"
+              height="320"
+              :class="{ 'is-eraser': eraser }"
+              aria-label="手写数字输入画布"
+              @pointerdown="start"
+              @pointermove="move"
+              @pointerup="endStroke"
+              @pointercancel="endStroke($event, true)"
+              @lostpointercapture="endStroke($event, true)"
+            />
+            <svg v-if="scattered && sequenceResult" class="canvas-boxes" viewBox="0 0 320 320" preserveAspectRatio="none" aria-hidden="true">
+              <g v-for="(digit, index) in sequenceResult.digits" :key="index" :class="{ 'is-selected': selectedDigitIndex === index }">
+                <rect
+                  :x="digit.box[0]"
+                  :y="digit.box[1]"
+                  :width="digit.box[2] - digit.box[0]"
+                  :height="digit.box[3] - digit.box[1]"
+                  vector-effect="non-scaling-stroke"
+                />
+                <text :x="digit.box[0] + 2" :y="Math.max(14, digit.box[1] - 4)">{{ index + 1 }}: {{ digit.prediction }}</text>
+              </g>
+            </svg>
+          </div>
         </div>
         <div class="canvas-actions">
           <input ref="imageInput" type="file" accept="image/png,image/jpeg" hidden @change="selectImage" />
@@ -399,7 +424,7 @@ onBeforeUnmount(() => {
           <span>完成识别后保存历史</span>
         </div>
         <div v-else class="panel-foot">
-          <span>重新绘制或清空会取消等待并清除旧结果。</span>
+          <span>{{ scattered ? '可在画布不同位置书写，点击识别后查看每位数字的检测框。' : '重新绘制或清空会取消等待并清除旧结果。' }}</span>
           <span class="mono">图片仅用于本次推理</span>
         </div>
       </section>
@@ -435,7 +460,7 @@ onBeforeUnmount(() => {
         <div v-else-if="result" class="panel-body">
           <el-alert v-if="result.historySaved === false" :title="ordered ? '识别完成，历史保存失败。可点击「重试保存」。' : '识别完成，但历史保存失败，请联系管理员查看后端日志。'" type="warning" :closable="false" show-icon />
           <div v-if="sequenceResult" class="sequence-output">
-            <span class="muted">数字串</span>
+            <span class="muted">{{ scattered ? '识别顺序（大致按行）' : '数字串' }}</span>
             <b class="mono">{{ sequenceResult.text }}</b>
             <p class="muted">选择数字位，查看该位的置信度和分类概率。</p>
             <div class="sequence-digits">
@@ -561,8 +586,14 @@ onBeforeUnmount(() => {
   background-size: 15px 15px;
 }
 
-.canvas-stage canvas {
+.canvas-frame {
+  position: relative;
   width: min(480px, 100%);
+}
+
+.canvas-stage canvas {
+  display: block;
+  width: 100%;
   height: auto;
   aspect-ratio: auto;
   border-radius: 11px;
@@ -572,6 +603,22 @@ onBeforeUnmount(() => {
 .canvas-stage canvas.is-eraser {
   cursor: cell;
 }
+
+.canvas-boxes {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  border-radius: 10px;
+  pointer-events: none;
+  color: #07546b;
+}
+
+.canvas-boxes rect { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.canvas-boxes .is-selected { color: #2144b3; }
+.canvas-boxes .is-selected rect { stroke-width: 3; }
+.canvas-boxes text { fill: currentColor; stroke: #fff; stroke-width: 3; paint-order: stroke; font-size: 13px; font-weight: 700; }
 
 .canvas-secondary .el-button.is-active {
   color: var(--accent-deep);
@@ -634,7 +681,7 @@ onBeforeUnmount(() => {
 .prob-fill { border-radius: inherit; }
 
 @media (min-width: 1081px) {
-  .canvas-stage canvas[width='320'] {
+  .canvas-frame.is-square {
     width: min(480px, 100%, max(320px, calc(100dvh - 464px)));
   }
 }

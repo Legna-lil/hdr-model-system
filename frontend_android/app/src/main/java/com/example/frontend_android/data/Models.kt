@@ -1,7 +1,8 @@
 package com.example.frontend_android.data
 
 data class User(val id: Long, val username: String, val nickname: String?, val role: String)
-data class Prediction(val digit: Int, val confidence: Float, val probabilities: List<Float>, val modelId: String, val historySaved: Boolean? = null, val text: String? = null, val digits: List<Prediction> = emptyList())
+data class Prediction(val digit: Int, val confidence: Float, val probabilities: List<Float>, val modelId: String, val historySaved: Boolean? = null, val text: String? = null, val digits: List<Prediction> = emptyList(), val box: DigitBox? = null)
+data class DigitBox(val left: Int, val top: Int, val right: Int, val bottom: Int)
 data class ActiveModel(val id: String, val name: String, val active: Boolean = false) {
     val displayName: String get() = name.ifBlank { id }
 }
@@ -32,4 +33,5 @@ object Endpoints {
     const val PREDICT = "/api/recognition/predict"
     const val PREVIEW = "/api/recognition/preview"
     const val PREDICT_ORDERED = "/api/recognition/predict-ordered"
+    const val PREDICT_SCATTERED = "/api/recognition/predict-scattered"
 }

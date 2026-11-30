@@ -1,20 +1,25 @@
 package com.example.frontend_android
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.frontend_android.data.Prediction
+import com.example.frontend_android.data.DigitBox
 import com.example.frontend_android.feature.recognition.*
 import com.example.frontend_android.ui.theme.Frontend_androidTheme
 import org.junit.Assert.*
@@ -113,6 +118,23 @@ class RecognitionLayoutTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File(context.cacheDir, name)
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun scatteredBoxesFollowPixelCoordinatesOfFittedImage() {
+        val prediction = Prediction(7, 1f, List(10) { if (it == 7) 1f else 0f },
+            "layout-fixture-model", box = DigitBox(50, 25, 100, 50))
+        var boxColor = 0
+        compose.setContent {
+            Frontend_androidTheme(dynamicColor = false) {
+                boxColor = MaterialTheme.colorScheme.primary.toArgb()
+                ScatteredBoxes(listOf(prediction), IntSize(200, 100),
+                    Modifier.size(200.dp).background(Color.White).testTag("scattered-boxes"))
+            }
+        }
+        val overlay = compose.onNodeWithTag("scattered-boxes").captureToImage().asAndroidBitmap()
+        val x = overlay.width * 3 / 8
+        assertEquals(boxColor, overlay.getPixel(x, overlay.height / 2))
+        assertEquals(android.graphics.Color.WHITE, overlay.getPixel(x, overlay.height / 4))
     }
 
     @Test fun sequenceDashboardKeepsLargeGaugesAndAllowsSelectingEveryPosition() {

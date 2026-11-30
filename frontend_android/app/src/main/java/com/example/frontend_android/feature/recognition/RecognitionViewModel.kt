@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-enum class RecognitionMode { SINGLE, SEQUENCE, LIVE }
+enum class RecognitionMode { SINGLE, SEQUENCE, LIVE, SCATTERED }
 
 data class RecognitionState(val strokes: List<List<InkPoint>> = emptyList(), val drawing: Boolean = false,
                             val uploadedImage: ByteArray? = null, val mode: RecognitionMode = RecognitionMode.SINGLE,
@@ -33,6 +33,7 @@ data class RecognitionState(val strokes: List<List<InkPoint>> = emptyList(), val
                             val liveDigits: List<Int?> = emptyList(), val livePreviewFailed: Boolean = false) {
     val sequence: Boolean get() = mode == RecognitionMode.SEQUENCE
     val live: Boolean get() = mode == RecognitionMode.LIVE
+    val scattered: Boolean get() = mode == RecognitionMode.SCATTERED
 
     val displayedModelName: String
         get() {
@@ -224,12 +225,13 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
 
     fun selectImage(resolver: ContentResolver, uri: Uri) {
         if (mutable.value.live) return
+        val scattered = mutable.value.scattered
         clear()
         val revision = ink.revision
         mutable.update { it.copy(busy = true) }
         request = viewModelScope.launch {
             try {
-                val png = withContext(Dispatchers.IO) { ImageInput.png(resolver, uri) }
+                val png = withContext(Dispatchers.IO) { ImageInput.png(resolver, uri, square = !scattered) }
                 if (ink.revision == revision) mutable.update { it.copy(uploadedImage = png) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -260,11 +262,14 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
         val revision = ink.revision
         val strokes = ink.strokes
         val sequence = mutable.value.sequence
+        val scattered = mutable.value.scattered
         mutable.update { it.copy(busy = true, result = null, error = null) }
         request = viewModelScope.launch {
             try {
-                val png = uploaded ?: withContext(Dispatchers.Default) { InkRenderer.png(strokes, width = if (sequence) 960 else 320) }
-                val result = repository.predict(png, sequence)
+                val png = uploaded ?: withContext(Dispatchers.Default) {
+                    InkRenderer.png(strokes, width = if (sequence) 960 else InkRenderer.IMAGE_SIZE)
+                }
+                val result = if (scattered) repository.predictScattered(png) else repository.predict(png, sequence)
                 if (ink.revision == revision) mutable.update { it.copy(result = result) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {

@@ -51,6 +51,13 @@ class RecognitionApiTests extends AuthenticatedApiTest {
                      {"prediction":7,"confidence":0.9,"probabilities":[0.1,0,0,0,0,0,0,0.9,0,0],"modelId":"lenet-mnist-001"}]}
                     """;
             }
+            if (exchange.getRequestURI().getPath().equals("/predict-scattered")) {
+                result = """
+                    {"text":"07","modelId":"lenet-mnist-001","digits":[
+                     {"prediction":0,"confidence":0.7,"probabilities":[0.7,0.3,0,0,0,0,0,0,0,0],"modelId":"lenet-mnist-001","box":[10,15,30,45]},
+                     {"prediction":7,"confidence":0.9,"probabilities":[0.1,0,0,0,0,0,0,0.9,0,0],"modelId":"lenet-mnist-001","box":[5,70,35,120]}]}
+                    """;
+            }
             byte[] content = result.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(upstreamStatus.get(), content.length);
@@ -180,6 +187,19 @@ class RecognitionApiTests extends AuthenticatedApiTest {
         assertThat(forwarded.get().indexOf("image-fixture-0")).isLessThan(forwarded.get().indexOf("image-fixture-7"));
         assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo(initial.body());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM recognition_record WHERE user_id=?", Integer.class, uid)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT confidence FROM recognition_record WHERE user_id=?", Double.class, uid)).isEqualTo(0.8);
+    }
+
+    @Order(10) @Test void scatteredKeepsBoxesAcrossRowsAndSavesOneHistory() throws Exception {
+        var response = predict("image/png", "image-fixture", "ANDROID", "/predict-scattered");
+        assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200);
+        assertThat((String) JsonPath.read(response.body(), "$.data.text")).isEqualTo("07");
+        assertThat((java.util.List<Integer>) JsonPath.read(response.body(), "$.data.digits[1].box"))
+            .containsExactly(5, 70, 35, 120);
+        assertThat((Boolean) JsonPath.read(response.body(), "$.data.historySaved")).isTrue();
+        long uid = auth.authenticate("Bearer " + token).id();
+        assertThat(jdbc.queryForList("SELECT predicted_text FROM recognition_record WHERE user_id=?", String.class, uid))
+            .containsExactly("07");
         assertThat(jdbc.queryForObject("SELECT confidence FROM recognition_record WHERE user_id=?", Double.class, uid)).isEqualTo(0.8);
     }
 

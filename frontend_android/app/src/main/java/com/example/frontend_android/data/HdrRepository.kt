@@ -86,12 +86,19 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
     }
     suspend fun predict(png: ByteArray, sequence: Boolean = false): Prediction {
         if (sequence) {
-            val value = call(sessions.state.value, "/api/recognition/predict-sequence", "POST", pngs = listOf(png)) as JSONObject
-            return parseSequence(value)
+            return predictSegmented(png, "/api/recognition/predict-sequence")
         }
         val value = call(sessions.state.value, Endpoints.PREDICT, "POST", pngs = listOf(png)) as JSONObject
         return parsePrediction(value)
     }
+    suspend fun predictScattered(png: ByteArray): Prediction =
+        predictSegmented(png, Endpoints.PREDICT_SCATTERED, includeBoxes = true)
+
+    private suspend fun predictSegmented(png: ByteArray, path: String, includeBoxes: Boolean = false): Prediction {
+        val value = call(sessions.state.value, path, "POST", pngs = listOf(png)) as JSONObject
+        return parseSequence(value, includeBoxes)
+    }
+
     suspend fun preview(snapshot: Session, png: ByteArray): Prediction {
         val value = call(snapshot, Endpoints.PREVIEW, "POST", pngs = listOf(png)) as JSONObject
         return parsePrediction(value)
@@ -102,9 +109,20 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
             require(it.digits.size == pngs.size) { "数字串响应位数不匹配" }
         }
     }
-    private fun parseSequence(value: JSONObject): Prediction {
+    private fun parseSequence(value: JSONObject, includeBoxes: Boolean = false): Prediction {
         val array = value.getJSONArray("digits")
-        val digits = (0 until array.length()).map { parsePrediction(array.getJSONObject(it)) }
+        val digits = (0 until array.length()).map { index ->
+            val row = array.getJSONObject(index)
+            val prediction = parsePrediction(row)
+            if (!includeBoxes) prediction else {
+                val coordinates = row.getJSONArray("box")
+                require(coordinates.length() == 4) { "检测框坐标不合法" }
+                val box = DigitBox(coordinates.getInt(0), coordinates.getInt(1), coordinates.getInt(2), coordinates.getInt(3))
+                require(box.left in 0 until box.right && box.top in 0 until box.bottom &&
+                    box.right <= 4096 && box.bottom <= 4096) { "检测框坐标不合法" }
+                prediction.copy(box = box)
+            }
+        }
         val text = value.getString("text")
         val model = value.getString("modelId")
         require(text.matches(Regex("[0-9]{1,8}")) && digits.joinToString("") { it.digit.toString() } == text && digits.all { it.modelId == model }) { "数字串响应不合法" }

@@ -39,6 +39,16 @@ public class RecognitionController {
         return new ApiResponse<>(200,"数字串识别完成",false,service.predictSequence(file,user.id(),clientType));
     }
 
+    @PostMapping(value = "/predict-scattered", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<SequencePrediction> scattered(@RequestParam("file") MultipartFile file,
+            @RequestHeader(value = "X-Client-Type", defaultValue = "WEB") String clientType,
+            @RequestAttribute("authUser") AuthUserInfo user) {
+        if (!clientType.equals("WEB") && !clientType.equals("ANDROID"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "客户端来源不合法");
+        var result = service.predictScattered(file, user.id(), clientType);
+        return new ApiResponse<>(200, Boolean.FALSE.equals(result.historySaved()) ? "识别完成，但历史保存失败" : "散布识别完成", false, result);
+    }
+
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<Prediction> preview(@RequestParam("file") MultipartFile file,
                                           @RequestAttribute("authUser") AuthUserInfo user) {

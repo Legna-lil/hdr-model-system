@@ -11,9 +11,10 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
 object ImageInput {
-    fun png(resolver: ContentResolver, uri: Uri): ByteArray {
+    fun png(resolver: ContentResolver, uri: Uri, square: Boolean = true): ByteArray {
         val bytes = resolver.openInputStream(uri)?.use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -51,15 +52,19 @@ object ImageInput {
         }
         val source = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
         if (source !== decoded) decoded.recycle()
-        val target = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
+        val side = InkRenderer.IMAGE_SIZE
+        val scale = side.toFloat() / maxOf(source.width, source.height)
+        val width = source.width * scale
+        val height = source.height * scale
+        val target = if (square) Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        else Bitmap.createBitmap(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(target)
             canvas.drawColor(Color.WHITE)
-            val scale = 320f / maxOf(source.width, source.height)
-            val width = source.width * scale
-            val height = source.height * scale
-            canvas.drawBitmap(source, null, RectF((320 - width) / 2, (320 - height) / 2,
-                (320 + width) / 2, (320 + height) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
+            val bounds = if (square) RectF((side - width) / 2, (side - height) / 2,
+                (side + width) / 2, (side + height) / 2)
+            else RectF(0f, 0f, target.width.toFloat(), target.height.toFloat())
+            canvas.drawBitmap(source, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
             return ByteArrayOutputStream().use { output ->
                 check(target.compress(Bitmap.CompressFormat.PNG, 100, output))
                 output.toByteArray()

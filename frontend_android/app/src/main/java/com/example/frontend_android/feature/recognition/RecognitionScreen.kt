@@ -1,17 +1,26 @@
 package com.example.frontend_android.feature.recognition
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
+import com.example.frontend_android.data.Prediction
 import com.example.frontend_android.ui.components.Section
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,14 +45,16 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
     } else {
         Column(Modifier.fillMaxSize()) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                val labels = listOf("单数字", "数字串", "实时识别")
+                val labels = listOf("单数字", "数字串", "实时识别", "散布识别")
                 RecognitionMode.entries.forEachIndexed { index, mode ->
                     SegmentedButton(
                         selected = state.mode == mode,
                         onClick = { model.mode(mode) },
                         shape = SegmentedButtonDefaults.itemShape(index, labels.size),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        icon = {},
                         enabled = !state.busy && !state.drawing
-                    ) { Text(labels[index], maxLines = 1) }
+                    ) { Text(labels[index], maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
             if (!state.live) {
@@ -53,18 +64,54 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
             Box(Modifier.weight(1f)) {
                 RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->
                     val bytes = state.uploadedImage
-                    if (bytes == null) HandwritingPad(state.strokes, model::begin, model::move, model::end, model::cancelStroke,
-                        modifier, state.sequence, state.live)
-                    else {
-                        val bitmap = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
-                        DisposableEffect(bitmap) { onDispose { bitmap.recycle() } }
-                        val shape = MaterialTheme.shapes.large
-                        Image(bitmap.asImageBitmap(), "上传图片预览",
-                            modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
-                            contentScale = ContentScale.Fit)
+                    val bitmap = remember(bytes) { bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+                    DisposableEffect(bitmap) { onDispose { bitmap?.recycle() } }
+                    Box(modifier) {
+                        if (bitmap == null) {
+                            HandwritingPad(state.strokes, model::begin, model::move, model::end, model::cancelStroke,
+                                Modifier.matchParentSize(), state.sequence, state.live, state.scattered)
+                        } else {
+                            val shape = MaterialTheme.shapes.large
+                            Image(bitmap.asImageBitmap(), "上传图片预览",
+                                Modifier.matchParentSize().clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+                                contentScale = ContentScale.Fit)
+                        }
+                        if (state.scattered && state.result != null) {
+                            val sourceSize = if (bitmap == null) IntSize(InkRenderer.IMAGE_SIZE, InkRenderer.IMAGE_SIZE)
+                            else IntSize(bitmap.width, bitmap.height)
+                            ScatteredBoxes(state.result.digits, sourceSize, Modifier.matchParentSize())
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun ScatteredBoxes(digits: List<Prediction>, sourceSize: IntSize, modifier: Modifier) {
+    val measurer = rememberTextMeasurer()
+    val color = MaterialTheme.colorScheme.primary
+    val style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onPrimary)
+    Canvas(modifier.clipToBounds()) {
+        val scale = ContentScale.Fit.computeScaleFactor(
+            Size(sourceSize.width.toFloat(), sourceSize.height.toFloat()), size
+        ).scaleX
+        val origin = Offset((size.width - sourceSize.width * scale) / 2,
+            (size.height - sourceSize.height * scale) / 2)
+        digits.forEachIndexed { index, result ->
+            val box = result.box ?: return@forEachIndexed
+            val topLeft = origin + Offset(box.left * scale, box.top * scale)
+            val boxSize = Size((box.right - box.left) * scale, (box.bottom - box.top) * scale)
+            drawRect(color, topLeft, boxSize, style = Stroke(2.dp.toPx()))
+            val label = measurer.measure("${index + 1}: ${result.digit}", style)
+            val padding = 2.dp.toPx()
+            val labelWidth = label.size.width + 2 * padding
+            val labelHeight = label.size.height + 2 * padding
+            val labelOrigin = Offset(topLeft.x.coerceIn(0f, (size.width - labelWidth).coerceAtLeast(0f)),
+                (topLeft.y - labelHeight).coerceAtLeast(0f))
+            drawRect(color, labelOrigin, Size(labelWidth, labelHeight))
+            drawText(label, topLeft = labelOrigin + Offset(padding, padding))
         }
     }
 }
@@ -170,6 +217,7 @@ private fun StatusLine(state: RecognitionState) {
         else if (state.live && state.result?.historySaved == true && !state.drawing) "已保存到识别历史"
         else if (state.live && state.livePreviewFailed) "部分预览失败，可继续书写或完成识别"
         else if (state.live) "依次写 1–8 位，数字间留空或稍停"
+        else if (state.scattered) "写或上传 1–8 个分开的数字，结果逐行从左到右排列"
         else if (state.model == null && state.result == null) state.modelMessage
         else if (state.sequence) "单行写 1–8 位数字，各位留出间隔"
         else "在画布上写一个 0–9 数字"

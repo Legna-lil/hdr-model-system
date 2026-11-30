@@ -8,6 +8,32 @@ from mnist_lenet.sequence import split_digits, recognize_sequence
 
 
 class SequenceTests(unittest.TestCase):
+    def test_scattered_recognition_uses_two_dimensions_and_real_weights(self):
+        import pyarrow.parquet as pq
+        root = Path(__file__).resolve().parents[1]
+        samples = pq.read_table(root/'data/mnist/test-00000-of-00001.parquet').to_pydict()
+        image = Image.new('L', (390, 250), 'white')
+        positions = [(15, 15), (155, 32), (32, 150), (167, 166)]
+        for digit, (x, y) in zip('0127', positions):
+            source = Image.open(io.BytesIO(samples['image'][samples['label'].index(int(digit))]['bytes'])).convert('L')
+            image.paste(ImageOps.invert(source).resize((60, 60)), (x,y))
+        image.putpixel((360,240), 0)
+        def file(source):
+            buffer = io.BytesIO()
+            source.save(buffer,'PNG')
+            return {'file': ('digits.png',buffer.getvalue(),'image/png')}
+        with TestClient(app) as client:
+            for source in (image, ImageOps.invert(image)):
+                response = client.post('/predict-scattered', files=file(source))
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                self.assertEqual(result['text'], '0127')
+                for d, (x,y) in zip(result['digits'], positions):
+                    l,t,r,b=d['box']
+                    self.assertTrue(x<=l<r<=x+60 and y<=t<b<=y+60, d['box'])
+                    self.assertEqual(d['modelId'], result['modelId'])
+            self.assertEqual(client.post('/predict-scattered',files=file(Image.new('L',(100,100),'white'))).status_code,400)
+
     def test_ordered_upload_uses_request_order_for_separate_images(self):
         import pyarrow.parquet as pq
         root = Path(__file__).resolve().parents[1]
