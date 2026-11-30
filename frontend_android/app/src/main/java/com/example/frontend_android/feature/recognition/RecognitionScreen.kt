@@ -23,20 +23,6 @@ import android.graphics.BitmapFactory
 @Composable
 fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: RecognitionViewModel, login: () -> Unit) {
     val resolver = LocalContext.current.contentResolver
-    var choosingModel by remember { mutableStateOf(false) }
-    if (loggedIn && choosingModel) AlertDialog(onDismissRequest = { choosingModel = false },
-        title = { Text("切换当前账号模型") },
-        text = {
-            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(state.choices.size) { index ->
-                    val choice = state.choices[index]
-                    TextButton(onClick = { choosingModel = false; model.selectModel(choice.id) }, enabled = !state.busy) {
-                        Text(choice.displayName + if (choice.id == state.model?.id) "（当前）" else "")
-                    }
-                }
-                if (state.choices.isEmpty()) item { Text("暂无可选模型，请刷新模型信息") }
-            }
-        }, confirmButton = { TextButton(onClick = { choosingModel = false }) { Text("取消") } })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) model.selectImage(resolver, uri)
     }
@@ -60,12 +46,9 @@ fun RecognitionScreen(loggedIn: Boolean, state: RecognitionState, model: Recogni
                     ) { Text(labels[index], maxLines = 1) }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!state.live) OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !state.busy,
-                    modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("上传图片", maxLines = 1) }
-                OutlinedButton(onClick = { choosingModel = true }, enabled = !state.busy && !state.drawing,
-                    modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("切换模型", maxLines = 1) }
+            if (!state.live) {
+                OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("上传图片", maxLines = 1) }
             }
             Box(Modifier.weight(1f)) {
                 RecognitionWorkspace(state, model::undo, model::clear, model::recognize, model::refreshModel) { modifier ->

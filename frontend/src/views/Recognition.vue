@@ -52,6 +52,7 @@ const modelGroups = computed(() => [{
   })),
 }])
 const currentModel = computed(() => models.value?.find(model => model.active))
+const canSwitchModel = computed(() => auth.user.value?.role === 'ADMIN')
 const selectedModel = ref('')
 const switching = ref(false)
 function modelName(id) {
@@ -60,13 +61,13 @@ function modelName(id) {
 async function switchModel() {
   const id = selectedModel.value
   const token = auth.getToken()
-  if (!id || id === currentModel.value?.id || switching.value) return
+  if (!canSwitchModel.value || !id || id === currentModel.value?.id || switching.value) return
   try {
     await ElMessageBox.confirm(`将当前账号的识别模型切换为 ${modelName(id)}？其他用户不受影响。`, '切换模型', {
       confirmButtonText: '确认切换', cancelButtonText: '取消',
     })
   } catch { return }
-  if (!active || token !== auth.getToken() || loading.value || switching.value || liveStroke.value) return
+  if (!active || !canSwitchModel.value || token !== auth.getToken() || loading.value || switching.value || liveStroke.value) return
   switching.value = true
   try {
     await activateModel(id)
@@ -335,8 +336,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="model-controls">
-          <LazySelect v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" :loading="modelsLoading" :disabled="switching || loading || importing || !!liveStroke" :groups="modelGroups" />
-          <el-button :loading="switching" :disabled="modelsLoading || !!modelsError || loading || importing || !!liveStroke || !selectedModel || selectedModel === currentModel?.id" @click="switchModel">切换模型</el-button>
+          <template v-if="canSwitchModel">
+            <LazySelect v-model="selectedModel" aria-label="选择识别模型" placeholder="选择要切换的模型" :loading="modelsLoading" :disabled="switching || loading || importing || !!liveStroke" :groups="modelGroups" />
+            <el-button :loading="switching" :disabled="modelsLoading || !!modelsError || loading || importing || !!liveStroke || !selectedModel || selectedModel === currentModel?.id" @click="switchModel">切换模型</el-button>
+          </template>
           <el-button :disabled="switching || modelsLoading" aria-label="刷新模型" title="刷新模型" @click="reloadModels"><AppIcon name="refresh" :size="17" /></el-button>
         </div>
       </div>

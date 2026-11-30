@@ -70,6 +70,7 @@ public class ExperimentService {
     }
 
     public synchronized void selectModel(String id, AuthUserInfo user) {
+        if (!"ADMIN".equals(user.role())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅管理员可以切换模型");
         if (!id.matches("[A-Za-z0-9_-]{1,80}")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"模型标识不合法");
         Model model = models(user).stream().filter(m -> m.id().equals(id)).findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"模型不存在或无权使用"));

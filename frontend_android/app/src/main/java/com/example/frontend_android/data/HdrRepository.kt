@@ -15,9 +15,6 @@ class HdrRepository(val sessions: SessionStore, private val api: ApiClient = Api
             ActiveModel(row.getString("id"), name, row.optBoolean("active"))
         }
     }
-    suspend fun selectModel(id: String) {
-        call(sessions.state.value, Endpoints.MODELS + "/" + java.net.URLEncoder.encode(id, "UTF-8") + "/activate", "POST")
-    }
     suspend fun history(page: Int): HistoryPage {
         val snapshot = sessions.state.value
         val value = call(snapshot, "/api/recognition/records?page=$page&size=20") as JSONObject

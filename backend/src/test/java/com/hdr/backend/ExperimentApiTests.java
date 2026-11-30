@@ -94,8 +94,15 @@ class ExperimentApiTests extends AuthenticatedApiTest {
         var other = auth.register(new com.hdr.backend.dto.AuthData.RegisterRequest("select_" + System.nanoTime(), "fixture-password", null));
         modelList.set("[" + MODEL + ",{\"id\":\"candidate\",\"name\":\"candidate\",\"architecture\":\"lenet\",\"datasetId\":\"emnist_mnist\",\"active\":false,\"ownerId\":" + uid + "}]");
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/models/candidate/activate"))
-            .header("Authorization","Bearer " + token).POST(HttpRequest.BodyPublishers.noBody()).build();
+            .header("Authorization","Bearer " + token).header("X-Client-Type","WEB")
+            .POST(HttpRequest.BodyPublishers.noBody()).build();
         try {
+            var android = HttpRequest.newBuilder(request.uri()).header("Authorization","Bearer " + token)
+                .header("X-Client-Type","ANDROID").POST(HttpRequest.BodyPublishers.noBody()).build();
+            path.set(null);
+            assertThat(HttpClient.newHttpClient().send(android,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
+            assertThat(path.get()).isNull();
+            assertThat(selections.current(uid)).isEqualTo("lenet-mnist-001");
             var selected = HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.ofString());
             assertThat(selected.statusCode()).withFailMessage(selected.body()).isEqualTo(200);
             assertThat(selections.current(uid)).isEqualTo("candidate");
@@ -105,7 +112,10 @@ class ExperimentApiTests extends AuthenticatedApiTest {
             assertThat(get("/models").body()).contains("\"active\":true");
             String otherToken = auth.login(new com.hdr.backend.dto.AuthData.LoginRequest(other.username(),"fixture-password")).token();
             var denied = HttpRequest.newBuilder(request.uri()).header("Authorization","Bearer " + otherToken).POST(HttpRequest.BodyPublishers.noBody()).build();
-            assertThat(HttpClient.newHttpClient().send(denied,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(404);
+            path.set(null);
+            assertThat(HttpClient.newHttpClient().send(denied,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
+            assertThat(path.get()).isNull();
+            assertThat(selections.current(other.id())).isEqualTo("lenet-mnist-001");
             upstream.set(503);
             assertThat(HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(502);
             assertThat(selections.current(uid)).isEqualTo("candidate");

@@ -206,7 +206,7 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - `POST /api/recognition/preview`：登录后上传一个 `file`（PNG），使用当前账号模型返回单数字预测。预览请求不写历史。
 - `POST /api/recognition/predict-ordered`：登录后按书写顺序提交 1–8 个同名 `files` 字段，每张 PNG 最大 256 KB，宽高各不超过 512 像素。支持 `X-Client-Type` 和可选 UUID 字段 `submissionId`。服务端固定一次模型选择并从图片重新识别，返回 `{text,digits,modelId,historySaved}`；`digits` 按提交顺序，`box` 为 `null`。一次成功完成保存一条带逐位平均置信度的历史，失败可重试。已有相同账号与 `submissionId` 的历史时返回原结果，避免重复写入。修改笔画后，客户端用新 ID 完成。
 - 历史表新增可空 `predicted_text TEXT`，启动增量迁移，不删除旧数据。`GET /api/recognition/records` 新增predictedText，旧单数字记录自动回退为原数字字符串。数字串一次提交写一行：predicted_digit为NULL，confidence为逐位置信度的算术均值（非整串正确概率），predicted_text为整串，probabilities为逐位详情JSON；失败行text为空。单数字原字段保持原含义，删除仍仅按当前用户。
-- `POST /api/models/{id}/activate`：登录用户切换自己的当前识别模型；目标需在该身份可见的已成功实验模型列表中，且 Python 验证权重可加载。不存在或无权使用返回 404，服务/权重异常不改变原选择；成功 200。`GET /api/models` 的 active 表示该账号当前选择，默认 lenet-mnist-001。选择保存在 sys_user.active_model_id，每账号只有一个值，客户端无法替别人指定模型。
+- `POST /api/models/{id}/activate`：PC 网页端管理员可切换自己账号的当前识别模型。普通账号或声明为 Android 的请求返回 403。目标需出现在可见模型列表中，且 Python 确认权重可加载。目标不存在返回 404，服务或权重异常时保留原选择。成功返回 200。`GET /api/models` 的 active 表示该账号当前选择，默认 lenet-mnist-001。每个账号在 sys_user.active_model_id 中最多保存一个选择。
 - `GET /api/models` 的 `datasetId` 来自训练实验配置或旧实验登记元信息。激活非内置模型时采用该标识写入 `model.dataset_id`。来源缺失时返回 502，保留原模型选择。已登记模型再次激活时，可据实验元信息修正历史登记值。
 - `DELETE /api/models/{id}` 仅管理员可删除已成功的在线训练模型。操作永久移除最佳权重、最终权重和两份检查点，清空所有账号对该模型的选择并回到内置默认模型。训练任务、指标及识别历史继续保留。匿名请求返回 401，普通用户返回 403，未知模型返回 404，内置或未成功任务返回 409。文件删除失败返回 503，管理员可用相同 ID 重试。已开始的并发推理可能完成。
 - 删除要求 Java 和 Python 访问同一个在线训练目录。默认是 `model-service/runs/online/`，Java 默认相对于 `backend` 工作目录解析。若定制目录，两端配置同一个绝对路径 `HDR_TRAINING_ROOT`。

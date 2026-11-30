@@ -249,19 +249,6 @@ class RecognitionViewModel(private val repository: HdrRepository) : ViewModel() 
             catch (e: Exception) { mutable.update { it.copy(model = null, modelMessage = e.message ?: "模型信息暂不可用") } }
         }
     }
-    fun selectModel(id: String) {
-        clear()
-        modelRequest?.cancel()
-        mutable.update { it.copy(busy = true) }
-        request = viewModelScope.launch {
-            try {
-                repository.selectModel(id)
-                refreshModel()
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { mutable.update { it.copy(error = e.message ?: "切换失败，保留原模型") } }
-            finally { mutable.update { it.copy(busy = false) } }
-        }
-    }
     fun recognize() {
         if (mutable.value.busy || mutable.value.drawing) return
         if (mutable.value.live) {
