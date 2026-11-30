@@ -10,7 +10,9 @@ import java.util.*;
 @Service
 public class StatisticsService {
     public record Summary(List<String> dates, List<Long> recognitionTrend, List<Long> digitDistribution,
-                          List<String> modelNames, List<Long> modelUsage, long successCount, long failureCount) {}
+                          List<String> modelNames, List<Long> modelUsage, long successCount, long failureCount,
+                          long verifiedCorrect, long verifiedIncorrect, long unverified,
+                          List<Long> verifiedCorrectTrend, List<Long> verifiedIncorrectTrend) {}
     private final JdbcTemplate jdbc;
     public StatisticsService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
 
@@ -42,6 +44,28 @@ public class StatisticsService {
         Long successes=jdbc.queryForObject("SELECT count(*) FROM recognition_record r"+where+"AND r.success=1",Long.class,params);
         long success=successes==null?0:successes;
         long total=days.values().stream().mapToLong(Long::longValue).sum();
-        return new Summary(new ArrayList<>(days.keySet()),new ArrayList<>(days.values()),digits,names,usage,success,total-success);
+
+        Long corrects=jdbc.queryForObject("SELECT count(*) FROM recognition_record r"+where+"AND r.verified=1",Long.class,params);
+        Long wrongs=jdbc.queryForObject("SELECT count(*) FROM recognition_record r"+where+"AND r.verified=0",Long.class,params);
+        long verifiedCorrect=corrects==null?0:corrects;
+        long verifiedIncorrect=wrongs==null?0:wrongs;
+        long unverified=Math.max(0,total-verifiedCorrect-verifiedIncorrect);
+        var correctDays=new LinkedHashMap<String,Long>(); var wrongDays=new LinkedHashMap<String,Long>();
+        for (String day : days.keySet()) { correctDays.put(day,0L); wrongDays.put(day,0L); }
+        jdbc.query("SELECT date(r.created_at,'+8 hours') AS day, "
+            +"SUM(CASE WHEN r.verified=1 THEN 1 ELSE 0 END) AS c, "
+            +"SUM(CASE WHEN r.verified=0 THEN 1 ELSE 0 END) AS w "
+            +"FROM recognition_record r"+where+"GROUP BY day",
+            rs -> {
+                String day=rs.getString("day");
+                if (correctDays.containsKey(day)) {
+                    correctDays.put(day,rs.getLong("c"));
+                    wrongDays.put(day,rs.getLong("w"));
+                }
+            },params);
+
+        return new Summary(new ArrayList<>(days.keySet()),new ArrayList<>(days.values()),digits,names,usage,success,total-success,
+            verifiedCorrect,verifiedIncorrect,unverified,
+            new ArrayList<>(correctDays.values()),new ArrayList<>(wrongDays.values()));
     }
 }

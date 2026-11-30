@@ -1,5 +1,5 @@
 const SIZE = 320
-const PEN_WIDTH = 18
+const PEN_WIDTH = 12
 
 export function inkBounds(strokes) {
   const bounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }

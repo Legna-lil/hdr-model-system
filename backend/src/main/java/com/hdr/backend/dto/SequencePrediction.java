@@ -2,7 +2,10 @@ package com.hdr.backend.dto;
 
 import java.util.List;
 
-public record SequencePrediction(String text, List<Digit> digits, String modelId, Boolean historySaved) {
+public record SequencePrediction(String text, List<Digit> digits, String modelId, Boolean historySaved, Long recordId) {
+    public SequencePrediction(String text, List<Digit> digits, String modelId, Boolean historySaved) {
+        this(text, digits, modelId, historySaved, null);
+    }
     public double meanConfidence() {
         return digits.stream().mapToDouble(Digit::confidence).average().orElseThrow();
     }

@@ -95,12 +95,23 @@ function clearFilters() {
 async function refreshAll() { await Promise.all([reload(), loadHistory(1), loadFilterOptions(), reloadModels()]) }
 onMounted(() => { loadFilterOptions(); loadHistory() })
 
+const verifiedCorrect = computed(() => data.value?.verifiedCorrect ?? 0)
+const verifiedIncorrect = computed(() => data.value?.verifiedIncorrect ?? 0)
+const verifiedTotal = computed(() => verifiedCorrect.value + verifiedIncorrect.value)
+const verifiedRate = computed(() => verifiedTotal.value ? percentage.format(verifiedCorrect.value / verifiedTotal.value) : '—')
 const active = ref('trend')
 const sections = computed(() => [
   {
     key: 'trend', label: '识别次数', icon: 'stats',
     value: number.format(total.value), unit: '次',
     desc: '近 7 天提交 · 成功与失败',
+  },
+  {
+    key: 'verify', label: '人工判定', icon: 'check',
+    value: number.format(verifiedTotal.value), unit: '条',
+    desc: verifiedTotal.value
+      ? `正确 ${number.format(verifiedCorrect.value)} · 错误 ${number.format(verifiedIncorrect.value)}`
+      : '识别结果页人工标记',
   },
   {
     key: 'digits', label: '数字分布', icon: 'grid',
@@ -203,6 +214,42 @@ const current = computed(() => sections.value.find(item => item.key === active.v
           </div>
         </section>
 
+        <template v-else-if="active === 'verify'">
+          <section class="panel verify-panel">
+            <div class="panel-head">
+              <h2 class="panel-title">人工判定</h2>
+              <span class="panel-meta">近 7 天 · 识别结果页手动标记</span>
+            </div>
+            <div class="verify-kpis">
+              <div><span class="label">正确</span><b class="mono">{{ number.format(verifiedCorrect) }}</b></div>
+              <div><span class="label">错误</span><b class="mono">{{ number.format(verifiedIncorrect) }}</b></div>
+              <div><span class="label">未判定</span><b class="mono">{{ number.format(data.unverified ?? 0) }}</b></div>
+              <div><span class="label">人工正确率</span><b class="mono">{{ verifiedRate }}</b></div>
+            </div>
+            <p class="verify-note muted">
+              人工判定对应结果页的「正确 / 错误」；未标记的结果计为未判定，不参与正确率。
+            </p>
+          </section>
+          <DataChart
+            v-if="verifiedTotal"
+            title="人工判定趋势"
+            description="按识别发生日统计被标记为正确 / 错误的条数"
+            show-all-labels
+            integer-ticks
+            :labels="data.dates"
+            :series="[{ name: '正确', data: data.verifiedCorrectTrend }, { name: '错误', data: data.verifiedIncorrectTrend }]"
+            :height="260"
+            source-label="统计口径 · 人工判定"
+          />
+          <section v-else class="panel">
+            <div class="empty">
+              <AppIcon name="check" :size="22" />
+              <b>近 7 天还没有人工判定</b>
+              <p>在数字识别页对结果点「正确」或「错误」后，这里会显示正确率与趋势。</p>
+            </div>
+          </section>
+        </template>
+
         <section v-else class="panel history-panel">
           <div class="panel-head">
             <div>
@@ -247,13 +294,17 @@ const current = computed(() => sections.value.find(item => item.key === active.v
             <el-table-column label="模型" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">{{ modelName(row.modelId) }}</template>
             </el-table-column>
-            <el-table-column label="状态" width="90">
+            <el-table-column label="识别状态" width="90">
               <template #default="{ row }">
                 <el-tag :type="row.success === 1 ? 'success' : 'danger'">{{ row.success === 1 ? '成功' : '失败' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="错误码" width="120" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.errorCode || '—' }}</template>
+            <el-table-column label="判定结果" width="100">
+              <template #default="{ row }">
+                <span v-if="row.verified === 1" class="verify-tag is-correct">正确</span>
+                <span v-else-if="row.verified === 0" class="verify-tag is-wrong">错误</span>
+                <span v-else class="muted">—</span>
+              </template>
             </el-table-column>
             <el-table-column label="耗时" width="100">
               <template #default="{ row }">{{ row.latencyMs }} ms</template>
@@ -292,7 +343,7 @@ const current = computed(() => sections.value.find(item => item.key === active.v
 
 .portfolio {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -404,8 +455,57 @@ const current = computed(() => sections.value.find(item => item.key === active.v
   outline-offset: 2px;
 }
 
+.verify-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0 18px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--control-radius);
+  background: var(--rule);
+  overflow: hidden;
+}
+
+.verify-kpis > div {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  background: var(--paper);
+}
+
+.verify-kpis .label {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.verify-kpis b {
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.verify-note {
+  margin: 0 18px 16px;
+}
+
+.verify-tag {
+  font-size: 12px;
+}
+
+.verify-tag.is-correct {
+  color: var(--ok);
+}
+
+.verify-tag.is-wrong {
+  color: var(--bad);
+}
+
 @media (max-width: 1080px) {
   .portfolio {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .verify-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

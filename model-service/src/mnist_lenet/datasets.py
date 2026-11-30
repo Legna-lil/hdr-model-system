@@ -30,8 +30,9 @@ def dataset_entry(dataset_id: str, owner_id=None):
         raise ValueError(f"未注册的数据集: {dataset_id}")
     folder = uploaded_datasets.upload_root() / dataset_id
     manifest = uploaded_datasets.read_manifest(folder)
-    if not manifest or (owner_id is not None and owner_id != manifest["ownerId"]):
-        raise ValueError("数据集不存在或无权使用")
+    # Custom datasets are maintained by administrators and shared with every signed-in account.
+    if not manifest:
+        raise ValueError("数据集不存在")
     metadata = manifest["metadata"]
     return {
         "metadata": metadata,
@@ -52,20 +53,20 @@ def dataset_info(dataset_id: str, cache_dir=None, *, owner_id=None):
         cache = ROOT / cache
     if info.get("source") == "upload" and cache.resolve() != Path(entry["default_data"]["cache_dir"]):
         raise ValueError("上传数据集必须使用登记的本地数据目录")
-    info["availability"] = "available" if all((cache / path).is_file()
-        for path in entry["split_files"].values()) else "unavailable"
+    info["availability"] = "available" if (
+        info.get("trainable", True)
+        and all((cache / path).is_file() for path in entry["split_files"].values())) else "unavailable"
     return info
 
 
 def dataset_catalog(owner_id=None):
     catalog = [dataset_info(identifier) for identifier in DATASETS]
-    if owner_id is not None:
-        for folder in sorted(uploaded_datasets.upload_root().glob("custom_*")):
-            if not uploaded_datasets.DATASET_ID.fullmatch(folder.name):
-                continue
-            manifest = uploaded_datasets.read_manifest(folder)
-            if manifest and manifest["ownerId"] == owner_id:
-                catalog.append(dataset_info(folder.name, owner_id=owner_id))
+    for folder in sorted(uploaded_datasets.upload_root().glob("custom_*")):
+        if not uploaded_datasets.DATASET_ID.fullmatch(folder.name):
+            continue
+        manifest = uploaded_datasets.read_manifest(folder)
+        if manifest:
+            catalog.append(dataset_info(folder.name))
     return catalog
 
 

@@ -144,3 +144,12 @@
 - 更新项目概览和 API 文档，说明管理员可查全站汇总，历史明细仍限于当前账号。
 - 后端全量测试 53 项通过。扩展接口测试覆盖筛选结果为 0、未筛选总数为 3、其他账号的记录未计入。日志位于 `backend/target/statistics-review.log`。前端 13 项测试通过，Vite 生产构建成功并提示部分产物超过 500 kB。
 - 本次未执行浏览器人工验收。后端测试使用独立测试数据库，测试进程随测试结束退出。
+
+## 2026-11-30 追加：识别结果的人工判定与统计口径
+
+- 识别结果页在结果摘要下方新增「识别结果是否正确？」两个按钮（正确 / 错误）。判定针对本次识别对应的历史记录，可重复点击修改；历史未保存（`historySaved=false`）时按钮禁用并提示无法判定。数字串与实时数字串结果按整串判定一次。
+- 数据层：`recognition_record` 增加可空 `verified`（1 正确 / 0 错误）与 `verified_at`，新库建表、旧库通过 `RecognitionVerificationMigration` 幂等补列并建索引；原 `success`（提交是否成功）语义不变，人工判定单独记录。
+- 接口：`POST /api/recognition/records/{id}/verify` 仅允许操作自己的记录（他人/不存在 404），识别失败的记录 409，参数缺失 400，未登录 401；成功返回 `{id, verified}`。`predict`、`predict-sequence`、`predict-ordered` 的响应新增 `recordId` 供前端判定；`GET /records` 每项新增 `verified`。
+- 统计：`/api/statistics/summary` 新增 `verifiedCorrect`、`verifiedIncorrect`、`unverified`、`verifiedCorrectTrend`、`verifiedIncorrectTrend`（按识别发生日、近 7 天、跟随 scope）。统计页新增第五个口径「人工判定」：四格 KPI（正确 / 错误 / 未判定 / 人工正确率）与正确/错误双线趋势；识别历史表新增「人工判定」列。原「识别次数」的成功/失败与「人工判定」并列展示，避免把提交失败和识别错误混为一谈。
+- 验证：后端全量 71 项通过，新增人工判定接口用例（401/400/404/409、重复修改、列表回读）与统计断言；前端 Vite 生产构建成功。隔离环境（Python 18000、Spring 18080、Vite 5174）实测：上传 28×28 示例图 → 识别 → 点「正确」→ 统计页「人工判定」显示正确 1 / 错误 0 / 未判定 0 / 正确率 100% 与趋势图；截图核对后停止本次 4 个进程并清理临时目录。
+- 边界：只统计当前 7 天窗口内识别、且由 PC 端判定的结果；Android 端未加入判定入口；判定不回溯修改历史 `success`，也不影响既有「成功率」等提交口径。

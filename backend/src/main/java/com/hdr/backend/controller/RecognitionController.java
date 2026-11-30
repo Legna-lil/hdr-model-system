@@ -3,6 +3,7 @@ package com.hdr.backend.controller;
 import com.hdr.backend.common.ApiResponse;
 import com.hdr.backend.dto.AuthData.AuthUserInfo;
 import com.hdr.backend.dto.Prediction;
+import com.hdr.backend.dto.RecognitionData;
 import com.hdr.backend.dto.SequencePrediction;
 import com.hdr.backend.repository.RecognitionRecordRepository;
 import com.hdr.backend.service.RecognitionService;
@@ -84,5 +85,18 @@ public class RecognitionController {
     @DeleteMapping("/records")
     public ApiResponse<?> clearRecords(@RequestAttribute("authUser") AuthUserInfo user) {
         return new ApiResponse<>(200, "已清除自己的识别历史", false, records.deleteForUser(user.id()));
+    }
+
+    @PostMapping("/records/{id}/verify")
+    public ApiResponse<?> verify(@PathVariable long id,
+                                 @RequestBody(required = false) RecognitionData.VerifyRequest request,
+                                 @RequestAttribute("authUser") AuthUserInfo user) {
+        if (request == null || request.correct() == null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "correct 必须为 true 或 false");
+        int status = records.verify(user.id(), id, request.correct());
+        if (status == -1) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "识别记录不存在");
+        if (status == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "识别失败的记录不能人工判定");
+        return new ApiResponse<>(200, request.correct() ? "已标记为正确" : "已标记为错误", false,
+            new RecognitionData.RecognitionVerdict(id, request.correct() ? 1 : 0));
     }
 }

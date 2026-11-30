@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api, activateModel, predictDigit, predictOrderedDigits, previewDigit } from '../api'
+import { api, activateModel, predictDigit, predictOrderedDigits, previewDigit, verifyRecognition } from '../api'
 import { auth } from '../stores/auth.js'
 import { useRemote } from '../composables/useRemote'
 import { MAX_ORDERED_DIGITS, useOrderedRecognition } from '../composables/useOrderedRecognition.js'
@@ -15,6 +15,8 @@ const canvas = ref(null)
 const loading = ref(false)
 const result = ref(null)
 const error = ref('')
+const verdict = ref(null)
+const verifying = ref(false)
 const imageInput = ref(null)
 const importing = ref(false)
 const uploaded = ref(false)
@@ -22,6 +24,7 @@ const mode = ref('single')
 const sequence = computed(() => mode.value === 'sequence')
 const ordered = computed(() => mode.value === 'ordered')
 const sequenceResult = ref(null)
+const recordId = computed(() => sequenceResult.value?.recordId || result.value?.recordId || null)
 const selectedDigitIndex = ref(0)
 const eraser = ref(false)
 const live = useOrderedRecognition(previewDigit, renderOrderedDigit)
@@ -84,7 +87,7 @@ let context, drawing = false, revision = 0, pending
 function applyBrush() {
   if (!context) return
   context.strokeStyle = eraser.value ? '#ffffff' : '#12203a'
-  context.lineWidth = eraser.value ? 40 : 18
+  context.lineWidth = eraser.value ? 26 : 12
   context.lineCap = 'round'
   context.lineJoin = 'round'
 }
@@ -103,6 +106,23 @@ function invalidate() {
   sequenceResult.value = null
   selectedDigitIndex.value = 0
   error.value = ''
+  verdict.value = null
+}
+
+async function judge(correct) {
+  const id = recordId.value
+  if (!id || verifying.value) return
+  verifying.value = true
+  try {
+    await verifyRecognition(id, correct)
+    if (recordId.value !== id) return
+    verdict.value = correct ? 'correct' : 'wrong'
+    ElMessage.success(correct ? '已记录：识别正确' : '已记录：识别错误')
+  } catch (err) {
+    if (recordId.value === id) ElMessage.error(err.message)
+  } finally {
+    verifying.value = false
+  }
 }
 
 function showSequenceDigit(digit, index) {
@@ -435,6 +455,31 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <div class="verdict-row">
+            <div class="verdict-text">
+              <b>识别结果是否正确？</b>
+              <span class="muted">人工判定会计入统计分析</span>
+            </div>
+            <div class="verdict-actions">
+              <el-button
+                size="small"
+                :type="verdict === 'correct' ? 'primary' : 'default'"
+                :loading="verifying"
+                :disabled="!recordId"
+                @click="judge(true)"
+              >正确</el-button>
+              <el-button
+                size="small"
+                :type="verdict === 'wrong' ? 'danger' : 'default'"
+                :loading="verifying"
+                :disabled="!recordId"
+                @click="judge(false)"
+              >错误</el-button>
+              <span v-if="verdict" class="verdict-state">已标记：{{ verdict === 'correct' ? '正确' : '错误' }}</span>
+              <span v-else-if="!recordId" class="verdict-state">历史未保存，无法判定</span>
+            </div>
+          </div>
+
           <div class="row is-between" style="margin-top: 14px">
             <h3 class="prob-heading">分类概率</h3>
           </div>
@@ -478,6 +523,22 @@ onBeforeUnmount(() => {
 .model-controls { gap: 8px; flex-wrap: wrap; }
 .model-controls .el-select { width: clamp(190px, 25vw, 320px); flex: 1 1 190px; }
 .model-controls .el-button + .el-button, .sequence-digits .el-button + .el-button { margin-left: 0; }
+.verdict-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--control-radius);
+  background: var(--inset);
+}
+.verdict-text { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.verdict-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.verdict-actions .el-button + .el-button { margin-left: 0; }
+.verdict-state { color: var(--ink-3); font-size: 11.5px; }
 .model-error { padding: 0 18px 12px; color: var(--bad); }
 .recognition-icon {
   display: grid;

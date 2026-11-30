@@ -64,7 +64,7 @@ class TrainingDatasetApiTests extends AuthenticatedApiTest {
             optionsQuery.set(query);
             String custom = ("ownerId=" + datasetOwner.get()).equals(query) ? """
                 ,{"datasetId":"%s","name":"用户手写数字","source":"upload","classCounts":[3,3,3,3,3,3,3,3,3,3],
-                  "trainCount":20,"validationCount":10}
+                  "trainCount":20,"validationCount":10,"splitMode":"auto","trainable":true,"reasons":[]}
                 """.formatted(DATASET_ID) : "";
             reply(exchange, 200, """
                 {"datasets":[{"datasetId":"mnist","name":"MNIST"}%s],"modelTypes":[],"compatibility":[],
@@ -113,6 +113,8 @@ class TrainingDatasetApiTests extends AuthenticatedApiTest {
         assertThat(JsonPath.<String>read(owned.body(), "$.data.datasets[1].source")).isEqualTo("upload");
         assertThat(JsonPath.<Integer>read(owned.body(), "$.data.datasets[1].classCounts[9]")).isEqualTo(3);
         assertThat(JsonPath.<Integer>read(owned.body(), "$.data.datasets[1].validationCount")).isEqualTo(10);
+        assertThat(JsonPath.<String>read(owned.body(), "$.data.datasets[1].splitMode")).isEqualTo("auto");
+        assertThat(JsonPath.<Boolean>read(owned.body(), "$.data.datasets[1].trainable")).isTrue();
 
         var nonOwner = send(HttpRequest.newBuilder(uri("/training/options?ownerId=" + datasetOwner.get())), otherToken);
         assertThat(nonOwner.statusCode()).isEqualTo(200);
@@ -122,6 +124,16 @@ class TrainingDatasetApiTests extends AuthenticatedApiTest {
 
     @Test void rejectsAnonymousUploadsBeforeProxying() throws Exception {
         assertThat(upload("/training/datasets", null, ZIP, true).statusCode()).isEqualTo(401);
+        assertThat(uploadBody.get()).isNull();
+    }
+
+    @Test void rejectsImportsFromOrdinaryUsers() throws Exception {
+        String username = "du_" + System.nanoTime();
+        auth.register(new RegisterRequest(username, "fixture-password", null));
+        String ordinary = auth.login(new LoginRequest(username, "fixture-password")).token();
+        var response = upload("/training/datasets", ordinary, ZIP, true);
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(JsonPath.<String>read(response.body(), "$.message")).isEqualTo("仅管理员可导入自定义数据集");
         assertThat(uploadBody.get()).isNull();
     }
 

@@ -86,6 +86,8 @@ public class TrainingService {
         return job;
     }
     public DatasetImport uploadDataset(MultipartFile file, String name, boolean validateOnly, AuthUserInfo user) {
+        if (!"ADMIN".equals(user.role()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅管理员可导入自定义数据集");
         if (file.getSize() > 10 * 1024 * 1024)
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "ZIP 文件不能超过 10 MiB");
         if (file.isEmpty() || name.isBlank())

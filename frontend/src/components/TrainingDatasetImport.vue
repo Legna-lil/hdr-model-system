@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { uploadTrainingDataset } from '../api'
 
-const props = defineProps({ selectDataset: { type: Function, required: true } })
+const props = defineProps({ selectDataset: { type: Function, default: null } })
 const visible = defineModel({ type: Boolean, required: true })
 const name = ref('')
 const file = ref(null)
@@ -51,8 +51,10 @@ async function saveAndSelect() {
       preview.value = result
       savedDatasetId.value = result.datasetId
     }
-    pending.value = 'refresh'
-    await props.selectDataset(savedDatasetId.value)
+    if (props.selectDataset) {
+      pending.value = 'refresh'
+      await props.selectDataset(savedDatasetId.value)
+    }
     savedDatasetId.value = ''
     visible.value = false
   } catch (err) {
@@ -76,8 +78,9 @@ async function saveAndSelect() {
   >
     <form v-if="!savedDatasetId" id="training-dataset-import" class="dataset-import" @submit.prevent="preflight">
       <div class="dataset-rules">
-        <p>ZIP 文件最大 10 MiB。将单个手写数字的 PNG 或 JPEG 图片直接放入对应的 0–9 文件夹，可以在这十个文件夹外再套一层目录。</p>
-        <p>每类至少需要 2 张有效且不重复的图片。系统按类别约 80/20 划分训练集和验证集。</p>
+        <p>ZIP 最大 10 MiB。可在顶层放 <code>train/</code> 与 <code>test/</code>，各自下面再放 0–9 分类目录；也可以只放 0–9，由系统按每类约 8/2 自动划分（只有一张的类别留在训练集）。</p>
+        <p>每张图片必须是 <b>28×28 像素的 8 位灰度 PNG</b>（黑底白字，白底黑字会自动反色），系统不缩放、不裁剪；尺寸或格式不符会整批拒绝。</p>
+        <p>至少 20 张有效且不重复的图片，0–9 每个数字至少 1 张；显式划分时训练集要覆盖 0–9，测试集不能为空。</p>
         <a :href="templateUrl" download>下载 ZIP 目录模板</a>
       </div>
       <label class="dataset-input" for="training-dataset-name">
@@ -110,8 +113,8 @@ async function saveAndSelect() {
     <section v-if="preview" class="dataset-preview" :aria-label="savedDatasetId ? '导入结果' : '数据集预检结果'" aria-live="polite">
       <h3>{{ savedDatasetId ? '导入结果' : '预检通过' }}</h3>
       <dl class="dataset-totals">
-        <div><dt>训练</dt><dd>{{ preview.trainCount }} 张</dd></div>
-        <div><dt>验证</dt><dd>{{ preview.validationCount }} 张</dd></div>
+        <div><dt>训练集</dt><dd>{{ preview.trainCount }} 张</dd></div>
+        <div><dt>测试集</dt><dd>{{ preview.validationCount }} 张</dd></div>
         <div><dt>去除重复</dt><dd>{{ preview.duplicateCount }} 张</dd></div>
       </dl>
       <ul class="dataset-samples" aria-label="各类别数量和样本">

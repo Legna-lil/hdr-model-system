@@ -23,7 +23,7 @@ const displayName = computed(() => currentUser.value?.nickname || currentUser.va
 const initial = computed(() => Array.from(displayName.value)[0]?.toUpperCase() || 'U')
 const visibleGroups = computed(() => navGroups.map(group => ({
   ...group,
-  items: group.items.filter(page => page.path !== 'users' || currentUser.value?.role === 'ADMIN'),
+  items: group.items.filter(page => !page.adminOnly || currentUser.value?.role === 'ADMIN'),
 })))
 
 const currentGroup = computed(() => route.meta.group || '运行')

@@ -70,23 +70,23 @@ public class RecognitionService {
         if (result == null || !result.validOrdered(selected) || result.digits().size() != files.size())
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "实时数字串响应不合法");
 
-        boolean saved = false;
+        long recordId = 0;
         try {
-            saved = records.insertOrdered(userId, models.resolveModelId(selected), clientType, result.text(),
+            recordId = records.insertOrdered(userId, models.resolveModelId(selected), clientType, result.text(),
                 JSON.writeValueAsString(result.digits()), result.meanConfidence(), System.currentTimeMillis() - started, submissionId);
-            if (!saved && submissionId != null) {
+            if (recordId == 0 && submissionId != null) {
                 var existing = findOrderedSubmission(userId, submissionId);
                 if (existing.isPresent()) return existing.get();
             }
         } catch (RuntimeException error) {
             log.warn("Ordered recognition history write failed: userId={}", userId, error);
         }
-        return new SequencePrediction(result.text(), result.digits(), selected, saved);
+        return new SequencePrediction(result.text(), result.digits(), selected, recordId > 0, recordId > 0 ? recordId : null);
     }
 
     private Optional<SequencePrediction> findOrderedSubmission(long userId, String submissionId) {
         return records.findOrderedSubmission(userId, submissionId).map(saved ->
-            new SequencePrediction(saved.text(), JSON.readValue(saved.details(), DIGITS), saved.modelId(), true));
+            new SequencePrediction(saved.text(), JSON.readValue(saved.details(), DIGITS), saved.modelId(), true, saved.id()));
     }
 
     public Prediction predict(MultipartFile file, long userId, String clientType) {
@@ -94,8 +94,9 @@ public class RecognitionService {
         long started = System.currentTimeMillis();
         try {
             Prediction result = doPredict(file, selected);
-            boolean saved = recordSuccess(userId, clientType, result, started);
-            return new Prediction(result.prediction(), result.confidence(), result.probabilities(), result.modelId(), saved);
+            Long recordId = recordSuccess(userId, clientType, result, started);
+            return new Prediction(result.prediction(), result.confidence(), result.probabilities(), result.modelId(),
+                recordId != null, recordId);
         } catch (ResponseStatusException e) {
             recordFailure(userId, clientType, selected, started, String.valueOf(e.getStatusCode().value()));
             throw e;
@@ -119,13 +120,14 @@ public class RecognitionService {
             var result = client.post().uri("/predict-sequence").contentType(MediaType.MULTIPART_FORM_DATA).body(parts)
                 .retrieve().body(com.hdr.backend.dto.SequencePrediction.class);
             if (result==null || !result.valid(selected)) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"数字串响应不合法");
-            boolean saved = false;
+            boolean saved;
+            long recordId = 0;
             try {
                 String details = new tools.jackson.databind.ObjectMapper().writeValueAsString(result.digits());
-                records.insertSequence(userId,models.resolveModelId(selected),clientType,result.text(),details,result.meanConfidence(),System.currentTimeMillis()-start,1,null);
-                saved=true;
-            } catch (Exception error) { log.warn("Sequence history write failed: userId={}",userId,error); }
-            return new com.hdr.backend.dto.SequencePrediction(result.text(),result.digits(),selected,saved);
+                recordId = records.insertSequence(userId,models.resolveModelId(selected),clientType,result.text(),details,result.meanConfidence(),System.currentTimeMillis()-start,1,null);
+                saved = recordId > 0;
+            } catch (Exception error) { saved = false; log.warn("Sequence history write failed: userId={}",userId,error); }
+            return new com.hdr.backend.dto.SequencePrediction(result.text(),result.digits(),selected,saved,recordId > 0 ? recordId : null);
         } catch (Exception error) {
             int code = error instanceof ResponseStatusException e ? e.getStatusCode().value() :
                 error instanceof RestClientResponseException e ? (e.getStatusCode().value()==413?413:e.getStatusCode().is4xxClientError()?400:502) :
@@ -180,16 +182,17 @@ public class RecognitionService {
         }
     }
 
-    private boolean recordSuccess(long userId, String clientType, Prediction result, long started) {
+    /** Returns the stored record id, or null when the history row could not be written. */
+    private Long recordSuccess(long userId, String clientType, Prediction result, long started) {
         try {
             long modelId = models.resolveModelId(result.modelId());
-            records.insert(userId, modelId, clientType, result.prediction(), result.confidence(),
+            long recordId = records.insert(userId, modelId, clientType, result.prediction(), result.confidence(),
                     probabilitiesJson(result.probabilities()), System.currentTimeMillis() - started, 1, null);
-            return true;
+            return recordId > 0 ? recordId : null;
         } catch (RuntimeException error) {
             log.warn("Recognition history write failed: userId={}, modelId={}, clientType={}, success=true",
                     userId, result.modelId(), clientType, error);
-            return false;
+            return null;
         }
     }
 

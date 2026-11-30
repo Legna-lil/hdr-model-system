@@ -24,6 +24,7 @@ const paths = {
   check: '<path d="M4 10.6l4 4L16 6"/>',
   info: '<circle cx="10" cy="10" r="7"/><path d="M10 9v5.2M10 6.2v.6"/>',
   grid: '<rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/>',
+  dataset: '<path d="M3 5.2h4.6l1.7 2H17v8.3H3z"/><path d="M6.6 12.4l2.1 2.6 1.6-1.8 2.7 3.3"/>',
   eraser: '<path d="M5.8 17.5 2.2 13.9c-.8-.8-.8-2.1 0-2.8l8-8c.8-.8 2.1-.8 2.8 0l4.7 4.7c.8.8.8 2.1 0 2.8L10.8 17.5"/><path d="M18.3 17.5H5.8"/><path d="m4.2 9.2 7.5 7.5"/>',
 }
 </script>

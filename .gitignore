@@ -16,3 +16,9 @@ docs/报告模板及个人总结/
 docs/figures/
 docs/**.png
 docs/brainstorm.json
+
+release/
+.runtime/
+.runtime-probe/
+tools/
+model-service/runs/online/**

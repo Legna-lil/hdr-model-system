@@ -8,11 +8,13 @@ import LazySelect from '../components/LazySelect.vue'
 import TrainingDatasetImport from '../components/TrainingDatasetImport.vue'
 import { useRemote } from '../composables/useRemote'
 import { getTrainingOptions, createTrainingJob, api } from '../api'
+import { auth } from '../stores/auth.js'
 import { compatibleModels, validateTrainingParams } from '../utils/training-options'
 import { resolveBaseModel } from '../utils/training-start'
 
 const { data, loading, error, reload } = useRemote(getTrainingOptions)
 const { data: modelData } = useRemote(api.models)
+const isAdmin = computed(() => auth.user.value?.role === 'ADMIN')
 const form = ref()
 const router = useRouter()
 const submitting = ref(false)
@@ -35,12 +37,17 @@ const baseInfo = computed(() => resolveBaseModel(selectedBase.value, data.value,
 const baseProblems = computed(() => baseInfo.value?.problems || [])
 const baseReady = computed(() => !!baseInfo.value?.dataset && !!baseInfo.value?.modelType)
 const datasetGroups = computed(() => [{
-  options: (data.value?.datasets || []).map(dataset => ({
-    value: dataset.datasetId,
-    label: dataset.name + (dataset.source === 'upload' ? '（自定义）' : '') +
-      (dataset.availability === 'available' ? '' : '（本地数据不可用）'),
-    disabled: dataset.availability !== 'available',
-  })),
+  options: (data.value?.datasets || []).map(dataset => {
+    const unavailable = dataset.availability !== 'available'
+    const reason = unavailable
+      ? `（${dataset.reasons?.length ? dataset.reasons[0] : '本地数据不可用'}）`
+      : ''
+    return {
+      value: dataset.datasetId,
+      label: dataset.name + (dataset.source === 'upload' ? '（自定义）' : '') + reason,
+      disabled: unavailable,
+    }
+  }),
 }])
 const modelTypeGroups = computed(() => [{
   options: (data.value?.modelTypes || []).map(model => ({
@@ -201,7 +208,7 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
     <TrainingDatasetImport v-model="datasetImportOpen" :select-dataset="selectImportedDataset" />
     <RemoteState :loading="loading" :error="error" :empty="empty" empty-title="没有可用的数据集或模型" @retry="reload">
       <template #empty>
-        <el-button size="small" @click="datasetImportOpen = true">导入自定义数据集</el-button>
+        <el-button v-if="isAdmin" size="small" @click="datasetImportOpen = true">导入自定义数据集</el-button>
       </template>
       <div v-if="data && !empty" class="wizard">
         <ol class="wizard-steps" aria-label="训练设置步骤">
@@ -253,7 +260,8 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
                 <div class="form-grid">
                   <el-form-item label="数据集" prop="datasetId">
                     <LazySelect v-model="params.datasetId" :groups="datasetGroups" @change="changeDataset" />
-                    <el-button class="dataset-import-button" size="small" @click="datasetImportOpen = true">导入自定义数据集</el-button>
+                    <el-button v-if="isAdmin" class="dataset-import-button" size="small" @click="datasetImportOpen = true">导入自定义数据集</el-button>
+                    <span v-else class="field-hint">自定义数据集由管理员导入和维护；这里可以直接选用已可用的数据集训练或微调。</span>
                   </el-form-item>
                   <el-form-item v-if="startMode === 'scratch'" label="模型结构" prop="modelType">
                     <LazySelect v-model="params.modelType" :groups="modelTypeGroups" />

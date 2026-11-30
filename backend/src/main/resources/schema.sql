@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS recognition_record (
     latency_ms      INTEGER NOT NULL,
     success         INTEGER NOT NULL DEFAULT 1,
     error_code      VARCHAR(32) NULL,
+    verified        INTEGER NULL,
+    verified_at     DATETIME NULL,
     created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_rec_user FOREIGN KEY (user_id) REFERENCES sys_user (id),
     CONSTRAINT fk_rec_model FOREIGN KEY (model_id) REFERENCES model (id)

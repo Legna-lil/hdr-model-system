@@ -28,6 +28,7 @@ public class DatabaseConfig {
         return () -> {
             RecognitionRecordMigration.migrate(source);
             SequenceRecordMigration.migrate(source);
+            RecognitionVerificationMigration.migrate(source);
         };
     }
 

@@ -155,7 +155,11 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `POST /api/training/jobs` | 提交真实训练，HTTP202 表示已接收 | Python 单任务训练管理器 | false |
 | `GET /api/training/jobs` | 查询有权查看的在线任务 | state.json | false |
 | `GET /api/training/jobs/{id}` | 在线任务配置、指标、日志与状态 | state.json | false |
-| `POST /api/training/jobs/{id}/cancel` | 申请取消，不伪造立即停止 | Python 训练管理器 | false |
+| `POST /api/training/jobs/{id}/cancel` | 申请取消，不伪造立即停止；已暂停任务直接置为取消 | Python 训练管理器 | false |
+| `POST /api/training/jobs/{id}/pause` | 申请暂停，在当前批次结束后生效并保留断点 | Python 训练管理器 | false |
+| `POST /api/training/jobs/{id}/resume` | 从最后一个 checkpoint 断点继续训练 | Python 训练管理器 | false |
+| `POST /api/training/jobs/{id}/snapshots` | 训练中存储权重快照（`best` 当前最佳 / `current` 当前权重），返回 201 | Python 训练管理器 | false |
+| `DELETE /api/training/jobs/{id}/snapshots/{snapshotId}` | 删除一个权重快照文件与记录 | Python 训练管理器 | false |
 | `GET /api/users` | 用户列表与用户名搜索 | sys_user | false |
 | `DELETE /api/users/{id}` | 管理员注销普通用户，禁止管理员目标 | sys_user实体删除 | false |
 | `POST /api/auth/register` | 用户注册 | sys_user | false |
@@ -166,11 +170,12 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 | `GET /api/statistics/summary` | 近7天识别统计，scope=self 当前账号 / scope=all 仅管理员全量（北京时间） | SQLite recognition_record | false |
 | `POST /api/recognition/predict` | 识别，multipart PNG | 转发 Python `/predict` | false |
 | `GET /api/recognition/records` | 当前用户识别历史，分页，可按 model/clientType/success 筛选 | recognition_record | false |
+| `POST /api/recognition/records/{id}/verify` | 对当前用户自己的识别结果做人工判定（正确/错误），写入 verified | recognition_record | false |
 | `GET /api/recognition/record-filters` | 当前账号历史中的去重模型标识及未筛选总数 | recognition_record | false |
 
 模型服务（FastAPI，仅 Spring Boot 内部调用，127.0.0.1:8000）：
 
-- 原 `GET /health`、`POST /predict`、`GET /experiments`、实验详情、`GET /models`、`GET /datasets`、`GET /model-types`、`GET /training/options` 保留。新增 `POST/GET /training/jobs`、`GET /training/jobs/{id}`、`POST /training/jobs/{id}/cancel`。Python 接口是本机受信任的内部接口，浏览器通过 Java 的 JWT/归属校验访问，不应暴露到外网。
+- 原 `GET /health`、`POST /predict`、`GET /experiments`、实验详情、`GET /models`、`GET /datasets`、`GET /model-types`、`GET /training/options` 保留。新增 `POST/GET /training/jobs`、`GET /training/jobs/{id}`、`POST /training/jobs/{id}/cancel`、`POST /training/jobs/{id}/pause`、`POST /training/jobs/{id}/resume`。Python 接口是本机受信任的内部接口，浏览器通过 Java 的 JWT/归属校验访问，不应暴露到外网。
 
 ## 7. 校验与错误规则（已实现）
 
@@ -187,12 +192,15 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - 请求体为空或 JSON 损坏返回 400，Content-Type 不支持返回通用 415 提示，不再把认证错误提示为图片上传错误。
 - 在线训练参数沿用 `/training/options` 的统一契约，Java 保留原始 JSON 数字类型交由 Python 校验，拒绝额外字段、无效类型/范围和未支持组合。ownerId/ownerName 只从 Java 当前身份取得，浏览器不能指定。仅使用已有本地数据，不下载新数据集。
 - 在线训练可选 `modelName`，与 `experimentName` 分别用于模型和训练任务展示。名称支持 1–64 个英文字母、数字、下划线和连字符，以字母或数字开头。模型名称写入任务配置的 `model.display_name`，由 `/models` 返回。留空时沿用架构名称。模型 ID 和存储目录仍由系统生成。
-- 在线任务 ID 为 `train_` 加32位十六进制 UUID，非法 ID 400，不存在404；并发训练或终态任务取消返回409。状态为 QUEUED/RUNNING/CANCELLING/SUCCEEDED/FAILED/CANCELLED，取消后保留最后完整 Epoch，不伪造100%或准确率。提交返回 HTTP202、统一响应 code=200，表示已接收，最终成功必须看状态。
+- 在线训练可选 `baseModelId`，用于在已登记模型的最佳权重上继续训练（微调）。Java 先按当前用户可见的模型列表校验该 ID，Python 再按注册表解析权重路径。**允许跨数据集微调**（例如用 MNIST 上训练的模型继续训练 EMNIST），只要求所选数据集与该模型架构是受支持的组合；`baseModelId` 使用 `/models` 返回的模型标识（历史模型如 `lenet-mnist-001`，在线模型如 `model-train_…`），空字符串与未提供等价，表示从零开始。微调任务会使用新的优化器/学习率，并在完成后登记为独立的新模型，不覆盖基础模型。
+- 训练中的任务可随时 `POST /training/jobs/{id}/snapshots` 存储权重快照，不需要暂停：`source=best` 复制当前 `best_model.pth`（历史最佳），`source=current` 取最近一次落盘的模型权重（`pause.pth` 或 `last.pth`）。快照写入任务目录的 `snapshots/`，记录在 `state.json` 的 `snapshots` 中。**快照是一等模型**：`/models` 会为每个快照返回 `id=model-<任务 ID>-snapN`、`snapshot=true`、`jobId`、`snapshotSource` 的条目，可用于识别推理、模型详情与微调；删除时走 `DELETE /training/jobs/{id}/snapshots/{snapN}`（Java 的 `DELETE /api/models/{snapshot id}` 会转发到该接口并撤销用户选择）。快照不改变任务本身的 `best_model.pth`，任务自然结束后默认权重仍是最佳权重。只有未结束任务可存，结束或终态返回 409。
+- 在线任务 ID 为 `train_` 加32位十六进制 UUID，非法 ID 400，不存在404；并发训练或终态任务取消返回409。状态为 QUEUED/RUNNING/PAUSING/PAUSED/CANCELLING/SUCCEEDED/FAILED/CANCELLED。暂停在当前批次结束后立即生效，写入 `checkpoints/pause.pth`（模型、优化器、调度器、当前轮/批次与已完成统计）；恢复从该断点继续本轮剩余批次，不重跑已完成部分。若进程重启，恢复同样优先使用 `pause.pth`。取消后保留最后完整 Epoch，不伪造100%或准确率；已暂停任务可直接取消（不再请求停止）。提交返回 HTTP202、统一响应 code=200，表示已接收，最终成功必须看状态。服务重启时，仍有断点的活动任务转为 PAUSED 可恢复，没有断点则标记 FAILED。
 - 普通用户仅能列出、读取和取消自己的在线任务，越权详情/取消403；ADMIN 可管理全部。成功在线实验与模型的列表、详情、概览也执行归属过滤，避免从历史接口绕过；原 lenet_mnist 等无 owner 的历史实验共享只读。
 - Python 不可用或任务请求超时返回明确503，不回退演示数据。提交超时意味着结果不确定，应先刷新任务列表再决定是否重试。进度按完整 Epoch 计算，前端每2秒轮询。
 - `GET /api/training/tasks/{id}`：数字 `1` 是现有实验 `lenet_mnist` 的别名；`0` 返回 400；其他数字返回 404；非数字须匹配 `[A-Za-z][A-Za-z0-9_-]{0,63}` 实验标识格式，否则 400。
-- `GET /api/training/options`：登录后返回内置数据集及当前账号导入的数据集。上传项包含 `source=upload`、`classCounts`、`trainCount`、`validationCount` 和 `datasetVersion`。训练提交时再次校验上传数据集的账号归属。
-- `POST /api/training/datasets`：登录后以 multipart 提交 `file`（最长 10 MiB 的 ZIP）、`name`（1–64 字符）、`validateOnly`（默认 true）。预检验证 `0/` 至 `9/` 中的 PNG/JPEG，返回分类数量、训练和验证数量、重复数及各类缩略图。确认导入时传 false，校验通过后保存并返回 `datasetId` 和版本。超出文件或解码额度返回 413，格式错误返回 400。账号由 Spring Boot 登录信息决定。
+- `GET /api/training/options`：登录后返回内置数据集与全部自定义数据集（管理员维护、所有登录账号共享）。自定义项包含 `source=upload`、`classCounts`、`trainCount`、`validationCount`、`datasetVersion`、`splitMode`、`trainable` 与 `reasons`。不可训练的数据集 `availability=unavailable`，训练页禁选并显示第一条原因；训练和微调共用同一份选项与兼容矩阵。
+- `POST /api/training/datasets`：仅 ADMIN 可导入，普通用户 403、匿名 401。multipart 提交 `file`（ZIP ≤ 10 MiB）、`name`（1–64 字符）、`validateOnly`（默认 true）。ZIP 支持两种结构：顶层 `0–9`，或顶层 `train/`、`test/` 下再分 `0–9`；两者都允许再套一层外层文件夹，但不能混用，显式划分必须同时有 train 和 test。**每个文件必须是 28×28 像素的 8 位灰度 PNG**（PNG 是唯一接受的格式；白底黑字自动逐像素反色，RGB/RGBA/调色板、JPEG 和其他尺寸一律 400），系统不缩放、不裁剪。未划分时按每类约 8/2 自动划分，只有一张的类别留在训练集。去重后的有效图片至少 20 张、0–9 每个数字至少 1 张、训练集覆盖十类、测试集非空，否则 400；超出文件或解码额度 413。返回 `splitMode`（auto/explicit）、各类数量、训练/测试数量、重复数与各类缩略图。确认导入后保存并返回 `datasetId` 和版本。
+- `GET/POST/DELETE /api/admin/datasets*`：仅 ADMIN 可管理自定义数据集，普通用户 403、匿名 401；Java 校验后代理到 Python 的 `/admin/datasets*`。`GET /api/admin/datasets` 返回每个数据集的名称、创建者、版本、划分方式、训练/测试图片数、各类别数量、`trainable`/`reasons` 与更新时间；`POST /api/admin/datasets` 以 `{name}` 新建空数据集（无需导入，名称不可重复）；`GET /api/admin/datasets/{id}/images?split=train|test&page=1&size=60&label=all|0–9` 分页返回图片名、标签、字节数和 28×28 PNG 缩略图的 base64；`POST .../images` 以 multipart 提交 `split`、`label`、1–20 个 `files`（单张 ≤ 2 MiB、合计 ≤ 16 MiB，仅 28×28 灰度 PNG，服务端不缩放），整批成功或失败；`DELETE .../images` 提交 `{split, names}`（1–200 张），允许删到数据集不再满足训练条件。未知数据集 404，参数不合法 400，超限 413，Python 不可用 503。图片存放于 `model-service/.runtime/uploaded-datasets/custom_<id>/images/<train|validation>/<0–9>/<hash>.png`，增删后立即重建 `train.npz`、`validation.npz`、类别计数、归一化参数与 `datasetVersion`；不满足训练条件时删除派生的 npz 并记录原因，补齐后自动重建。旧数据集首次访问时由 npz 补建图片目录。
 - `POST /api/recognition/predict`：multipart 字段 `file`；文件不超过 2 MB（超限 413）；仅支持 PNG（否则 400）；图片宽高不超过 4096 像素；空文件返回 400。
 - `POST /api/recognition/predict-sequence`：同样的PNG上传/登录/来源约束，单行1–8位且数字间留空隙。成功返回 `{text,digits,modelId,historySaved}`；text为字符串保留前导零，digits按从左至右排列，每项含prediction/confidence/probabilities/modelId/box，box为输入图片像素坐标 `[left,top,right,bottom]`。用户当前模型在请求开始固定，整串共用，不接受前端指定其他模型。
 - `POST /api/recognition/preview`：登录后上传一个 `file`（PNG），使用当前账号模型返回单数字预测。预览请求不写历史。
@@ -205,7 +213,9 @@ Spring Boot 业务 API，统一 `/api` 前缀，响应结构为 `{code, message,
 - 预测时 modelId 由 Java 从当前账号选择中读取，Python 只执行本次指定模型，不修改全局默认模型；结果 modelId 必须一致，历史使用本次模型记录。切换不会重新训练、覆盖权重或改变其他账号选择。
 - 识别来源请求头 `X-Client-Type` 接受 `WEB` / `ANDROID`，缺省 `WEB`，其他值 400；该字段仅用于来源展示，不作为权限依据。Android 上传 PNG 时发送 `ANDROID`。
 - 识别成功响应新增 `data.historySaved`：`true` 表示历史已落库，`false` 表示识别成功但历史未保存；PC 与 Android 保留结果并显示保存失败提示。写入异常记录 WARN 日志；推理失败时保留原错误响应，历史写入失败另记日志，不改写成识别成功。未增加自动重试或持久化队列，不保证数据库故障期间的历史能够补写。
-- `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。可选筛选 `model`（匹配“模型”列显示的 `model.version`，去空格、长度 ≤ 80，否则 400）、`clientType`（仅 `WEB`/`ANDROID`，否则 400）、`success`（仅 `0`/`1`，否则 400），三者 AND 组合；无匹配返回空列表且 `total=0`。
+- `GET /api/recognition/records`：`page ≥ 1`、`size 1–100`（否则 400）；未登录 401；仅返回当前用户记录，按 `created_at`、`id` 倒序分页；`success = 0` 的记录 `predictedDigit`、`confidence` 为 null。可选筛选 `model`（匹配“模型”列显示的 `model.version`，去空格、长度 ≤ 80，否则 400）、`clientType`（仅 `WEB`/`ANDROID`，否则 400）、`success`（仅 `0`/`1`，否则 400），三者 AND 组合；无匹配返回空列表且 `total=0`。每条记录新增 `verified`：`1` 人工判定正确、`0` 人工判定错误、`null` 未判定。
+- `POST /api/recognition/records/{id}/verify`：请求 `{correct: true|false}`，对应识别结果页的「正确 / 错误」按钮，可重复提交以修改判定。仅能操作当前账号自己的记录（他人记录与不存在都返回 404，不泄露存在性）；识别失败（`success=0`）的记录返回 409；参数缺失返回 400；未登录 401。成功写入 `verified` 与 `verified_at`（`CURRENT_TIMESTAMP`），返回 `{id, verified}`。该判定独立于原 `success`（提交是否成功），不修改 `success`/`error_code`。
+- 统计接口 `/api/statistics/summary` 新增人工判定口径（按识别发生日、与现有 7 天窗口一致）：`verifiedCorrect`、`verifiedIncorrect`、`unverified`（窗口内未标记的记录数）、`verifiedCorrectTrend` 与 `verifiedIncorrectTrend`（各 7 天每日条数）。「识别次数」的成功/失败仍表示提交是否成功，人工判定单独统计。
 - `GET /api/recognition/record-filters`：需登录，返回 `models`（当前账号历史中的去重模型标识，按使用次数降序、标识升序）和 `total`（该账号全部日期的未筛选历史总数）；只读 SQLite，不依赖 Python 服务。
 - `DELETE /api/recognition/records`：需登录，仅按服务端当前身份删除该账号全部识别历史（含成功、失败和各客户端来源）；不接受客户端指定目标用户，管理员同样只能清除自己。成功 200 / demo=false，data 为删除条数；空历史重复清除仍成功，未登录 401。不删除账号、模型或其他用户记录。PC 与 Android 都需确认弹窗后提交。删除语句之后新产生的识别记录不受影响。
 - 分页偏移使用 64 位运算，超出记录范围返回空列表；`createdAt` 沿用 SQLite 的 UTC 字符串（`YYYY-MM-DD HH:mm:ss`），PC 明确转为北京时间显示。既有记录不迁移，不把旧 UTC 时间改存为本地时间。

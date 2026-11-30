@@ -93,6 +93,7 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
           </div>
           <div class="record-foot">
             <RouterLink to="/recognition">切换识别模型</RouterLink>
+            <span>每次识别都调用这个权重，切换功能已接入。</span>
             <RouterLink class="row" to="/models" style="gap: 6px">查看模型详情 <AppIcon name="arrow" :size="14" /></RouterLink>
           </div>
         </section>

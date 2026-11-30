@@ -16,7 +16,10 @@ public record TrainingOptions(List<Dataset> datasets, List<ModelType> modelTypes
                           @JsonInclude(JsonInclude.Include.NON_NULL) String source,
                           @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> classCounts,
                           @JsonInclude(JsonInclude.Include.NON_NULL) Integer trainCount,
-                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer validationCount) {}
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer validationCount,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) String splitMode,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Boolean trainable,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) List<String> reasons) {}
     public record ModelType(String modelType, String name, String description, Integer inputChannels,
                             List<Integer> inputSize, Integer numClasses, List<String> supportedTaskTypes,
                             Map<String, Object> requiredPreprocessing, String availability) {}

@@ -13,6 +13,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties="app.db.path=target/statistics-tests.db")
 class StatisticsApiTests extends AuthenticatedApiTest {
     @Value("${local.server.port}") int port;
+    /** The persisted test database outlives a run; start every case from an empty history. */
+    @org.junit.jupiter.api.BeforeEach void clearRecognitionHistory() {
+        jdbc.update("DELETE FROM recognition_record");
+    }
     private HttpResponse<String> summary(String bearer) throws Exception { return summary(bearer, ""); }
     private HttpResponse<String> summary(String bearer, String query) throws Exception {
         var builder=HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/statistics/summary"+(query.isEmpty()?"":("?"+query))));
@@ -69,6 +73,8 @@ class StatisticsApiTests extends AuthenticatedApiTest {
         jdbc.update(sql,uid,mid,3,null,1,start.format(format));
         jdbc.update(sql,other.id(),mid,7,null,1,start.format(format));
         jdbc.update(sql,null,mid,null,"12",1,start.format(format));
+        jdbc.update("UPDATE recognition_record SET verified=1 WHERE user_id=? AND model_id=?",uid,mid);
+        jdbc.update("UPDATE recognition_record SET verified=0 WHERE user_id=? AND model_id=?",other.id(),mid);
 
         var all=summary(token,"scope=all");
         assertThat(all.statusCode()).isEqualTo(200);
@@ -76,12 +82,20 @@ class StatisticsApiTests extends AuthenticatedApiTest {
         assertThat((java.util.List<Integer>)JsonPath.read(all.body(),"$.data.digitDistribution")).containsExactly(0,1,1,1,0,0,0,1,0,0);
         assertThat((Integer)JsonPath.read(all.body(),"$.data.successCount")).isEqualTo(3);
         assertThat((java.util.List<Integer>)JsonPath.read(all.body(),"$.data.modelUsage")).containsExactly(3);
+        assertThat((Integer)JsonPath.read(all.body(),"$.data.verifiedCorrect")).isEqualTo(1);
+        assertThat((Integer)JsonPath.read(all.body(),"$.data.verifiedIncorrect")).isEqualTo(1);
+        assertThat((Integer)JsonPath.read(all.body(),"$.data.unverified")).isEqualTo(1);
+        assertThat((java.util.List<Integer>)JsonPath.read(all.body(),"$.data.verifiedCorrectTrend")).containsExactly(1,0,0,0,0,0,0);
+        assertThat((java.util.List<Integer>)JsonPath.read(all.body(),"$.data.verifiedIncorrectTrend")).containsExactly(1,0,0,0,0,0,0);
 
         var self=summary(token,"scope=self");
         assertThat(self.statusCode()).isEqualTo(200);
         assertThat((java.util.List<Integer>)JsonPath.read(self.body(),"$.data.recognitionTrend")).containsExactly(1,0,0,0,0,0,0);
         assertThat((java.util.List<Integer>)JsonPath.read(self.body(),"$.data.digitDistribution")).containsExactly(0,0,0,1,0,0,0,0,0,0);
         assertThat((Integer)JsonPath.read(self.body(),"$.data.successCount")).isEqualTo(1);
+        assertThat((Integer)JsonPath.read(self.body(),"$.data.verifiedCorrect")).isEqualTo(1);
+        assertThat((Integer)JsonPath.read(self.body(),"$.data.verifiedIncorrect")).isZero();
+        assertThat((Integer)JsonPath.read(self.body(),"$.data.unverified")).isZero();
 
         assertThat(summary(otherToken,"scope=all").statusCode()).isEqualTo(403);
         assertThat(summary(token,"scope=everyone").statusCode()).isEqualTo(400);

@@ -56,6 +56,8 @@ export const getRecognitionRecords = (page, size, filters = {}) => {
   return http.get('/recognition/records', { params })
 }
 export const getRecognitionRecordFilters = () => http.get('/recognition/record-filters')
+export const verifyRecognition = (id, correct) =>
+  http.post('/recognition/records/' + encodeURIComponent(id) + '/verify', { correct })
 export const clearRecognitionRecords = token => http.delete('/recognition/records', { headers: { Authorization: `Bearer ${token}` } })
 export const changePassword = data => http.post('/auth/password', data)
 export const deactivateAccount = (data, token) => http.post('/auth/deactivate', data, { headers: { Authorization: `Bearer ${token}` } })
@@ -70,3 +72,17 @@ export const createTrainingSnapshot = (id, source) => http.post('/training/jobs/
 
 export const activateModel = id => http.post('/models/' + encodeURIComponent(id) + '/activate', null, { timeout: 30000 })
 export const deleteModel = id => http.delete('/models/' + encodeURIComponent(id))
+
+export const listAdminDatasets = () => http.get('/admin/datasets')
+export const createAdminDataset = name => http.post('/admin/datasets', { name })
+export const getAdminDatasetImages = (id, { split, page, size, label = 'all' }) =>
+  http.get('/admin/datasets/' + encodeURIComponent(id) + '/images', { params: { split, page, size, label } })
+export function uploadAdminDatasetImages(id, { split, label, files }) {
+  const form = new FormData()
+  form.append('split', split)
+  form.append('label', String(label))
+  for (const file of files) form.append('files', file, file.name)
+  return http.post('/admin/datasets/' + encodeURIComponent(id) + '/images', form, { timeout: 120000 })
+}
+export const deleteAdminDatasetImages = (id, split, names) =>
+  http.delete('/admin/datasets/' + encodeURIComponent(id) + '/images', { data: { split, names } })

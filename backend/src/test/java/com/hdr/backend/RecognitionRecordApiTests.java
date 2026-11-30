@@ -183,4 +183,44 @@ class RecognitionRecordApiTests extends AuthenticatedApiTest {
         assertThat(get("/api/recognition/records?page=1&size=20&success=2", token).statusCode()).isEqualTo(400);
         assertThat(get("/api/recognition/records?page=1&size=20&model=" + "x".repeat(81), token).statusCode()).isEqualTo(400);
     }
+
+    @Test
+    void manualVerificationIsOwnerScopedAndLimitedToSuccessfulRecords() throws Exception {
+        long uid = auth.authenticate("Bearer " + token).id();
+        long modelId = models.resolveModelId(ModelRepository.BUILTIN_MODEL_ID);
+        long recordId = records.insert(uid, modelId, "WEB", 7, 0.9, "[]", 12, 1, null);
+        long failedId = records.insert(uid, modelId, "WEB", null, null, null, 12, 0, "503");
+
+        assertThat(post("/api/recognition/records/" + recordId + "/verify", "{\"correct\":true}", null).statusCode()).isEqualTo(401);
+        assertThat(post("/api/recognition/records/" + recordId + "/verify", "{}", token).statusCode()).isEqualTo(400);
+
+        var wrong = post("/api/recognition/records/" + recordId + "/verify", "{\"correct\":false}", token);
+        assertThat(wrong.statusCode()).isEqualTo(200);
+        assertThat((Integer) JsonPath.read(wrong.body(), "$.data.verified")).isZero();
+        assertThat(jdbc.queryForObject("SELECT verified FROM recognition_record WHERE id=?", Integer.class, recordId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT verified_at FROM recognition_record WHERE id=?", String.class, recordId)).isNotBlank();
+
+        var correct = post("/api/recognition/records/" + recordId + "/verify", "{\"correct\":true}", token);
+        assertThat(correct.statusCode()).isEqualTo(200);
+        assertThat((Integer) JsonPath.read(correct.body(), "$.data.verified")).isEqualTo(1);
+        var page = get("/api/recognition/records?page=1&size=10", token);
+        java.util.List<Integer> verified = JsonPath.read(page.body(),
+                "$.data.items[?(@.id == " + recordId + ")].verified");
+        assertThat(verified).containsExactly(1);
+
+        assertThat(post("/api/recognition/records/" + failedId + "/verify", "{\"correct\":true}", token).statusCode()).isEqualTo(409);
+
+        var other = auth.register(new RegisterRequest("verify_" + System.nanoTime(), "fixture-password", null));
+        String otherToken = auth.login(new com.hdr.backend.dto.AuthData.LoginRequest(other.username(), "fixture-password")).token();
+        assertThat(post("/api/recognition/records/" + recordId + "/verify", "{\"correct\":true}", otherToken).statusCode()).isEqualTo(404);
+        assertThat(post("/api/recognition/records/999999/verify", "{\"correct\":true}", token).statusCode()).isEqualTo(404);
+    }
+
+    private HttpResponse<String> post(String path, String body, String bearer) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .POST(HttpRequest.BodyPublishers.ofString(body == null ? "" : body));
+        if (body != null) builder.header("Content-Type", "application/json");
+        if (bearer != null) builder.header("Authorization", "Bearer " + bearer);
+        return HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
 }

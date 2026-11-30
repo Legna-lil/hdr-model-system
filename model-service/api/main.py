@@ -15,7 +15,8 @@ from mnist_lenet.inference import Predictor
 from mnist_lenet.datasets import dataset_catalog
 from mnist_lenet.models import model_capabilities
 from mnist_lenet.training_config import training_options
-from mnist_lenet.uploaded_datasets import DatasetLimitError, import_dataset
+from mnist_lenet import uploaded_datasets
+from mnist_lenet.uploaded_datasets import DatasetLimitError, DatasetNotFound, import_dataset
 if __package__:
     from .experiments import ExperimentRepository, DELETED_MODEL_MARKER
     from .training_jobs import JobManager
@@ -203,6 +204,78 @@ def upload_dataset(file: UploadFile = File(...), name: str = Form(...),
         return import_dataset(file.file, name, ownerId, validateOnly)
     except DatasetLimitError as error:
         raise HTTPException(413, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+def dataset_error(error):
+    if isinstance(error, DatasetNotFound):
+        raise HTTPException(404, str(error)) from None
+    if isinstance(error, DatasetLimitError):
+        raise HTTPException(413, str(error)) from None
+    raise HTTPException(400, str(error)) from None
+
+
+@app.get('/admin/datasets')
+def admin_datasets():
+    """Every custom dataset (all accounts). Admin-only access is enforced by the Java gateway."""
+    return uploaded_datasets.list_datasets()
+
+
+class DatasetCreateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    name: str = Field(min_length=1, max_length=64)
+    ownerId: int = Field(gt=0)
+
+
+@app.post('/admin/datasets', status_code=201)
+def admin_create_dataset(body: DatasetCreateRequest):
+    try:
+        return uploaded_datasets.create_dataset(body.name, body.ownerId)
+    except DatasetLimitError as error:
+        raise HTTPException(413, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get('/admin/datasets/{dataset_id}/images')
+def admin_dataset_images(dataset_id: str, split: str = 'train', page: int = 1,
+                         size: int = 60, label: str = 'all'):
+    try:
+        return uploaded_datasets.image_page(dataset_id, split, page, size, label)
+    except (DatasetNotFound, DatasetLimitError, ValueError) as error:
+        dataset_error(error)
+
+
+class DatasetImagesRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    split: str
+    names: list[str] = Field(min_length=1, max_length=200)
+
+
+@app.post('/admin/datasets/{dataset_id}/images')
+def admin_add_dataset_images(dataset_id: str, split: str = Form(...), label: int = Form(..., ge=0, le=9),
+                             files: list[UploadFile] = File(...)):
+    if not 1 <= len(files) <= 200:
+        raise HTTPException(400, '一次最多添加 200 张图片')
+    try:
+        return uploaded_datasets.add_images(dataset_id, split, label, files)
+    except DatasetLimitError as error:
+        raise HTTPException(413, str(error)) from None
+    except DatasetNotFound as error:
+        raise HTTPException(404, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.delete('/admin/datasets/{dataset_id}/images')
+def admin_delete_dataset_images(dataset_id: str, body: DatasetImagesRequest):
+    try:
+        return uploaded_datasets.delete_images(dataset_id, body.split, body.names)
+    except DatasetLimitError as error:
+        raise HTTPException(413, str(error)) from None
+    except DatasetNotFound as error:
+        raise HTTPException(404, str(error)) from None
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
 

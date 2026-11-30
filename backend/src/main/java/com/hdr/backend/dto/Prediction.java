@@ -2,9 +2,13 @@ package com.hdr.backend.dto;
 
 import java.util.List;
 
-public record Prediction(int prediction, double confidence, List<Double> probabilities, String modelId, Boolean historySaved) {
+public record Prediction(int prediction, double confidence, List<Double> probabilities, String modelId,
+                         Boolean historySaved, Long recordId) {
     public Prediction(int prediction, double confidence, List<Double> probabilities, String modelId) {
-        this(prediction, confidence, probabilities, modelId, null);
+        this(prediction, confidence, probabilities, modelId, null, null);
+    }
+    public Prediction(int prediction, double confidence, List<Double> probabilities, String modelId, Boolean historySaved) {
+        this(prediction, confidence, probabilities, modelId, historySaved, null);
     }
     public boolean valid() {
         if (prediction < 0 || prediction > 9 || !Double.isFinite(confidence) || confidence < 0 || confidence > 1

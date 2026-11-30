@@ -79,6 +79,7 @@ class RecognitionApiTests extends AuthenticatedApiTest {
         assertThat(upgradeHeader.get()).isNull();
         assertThat(result.body()).contains("\"demo\":false", "\"prediction\":7", "lenet-mnist-001");
         assertThat((Boolean) JsonPath.read(result.body(), "$.data.historySaved")).isTrue();
+        assertThat((Integer) JsonPath.read(result.body(), "$.data.recordId")).isPositive();
         long uid = auth.authenticate("Bearer " + token).id();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id=? AND success=1 AND predicted_digit=7", Integer.class, uid)).isEqualTo(1);
         var history = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
@@ -147,6 +148,7 @@ class RecognitionApiTests extends AuthenticatedApiTest {
         assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200);
         assertThat((String) JsonPath.read(response.body(),"$.data.text")).isEqualTo("00");
         assertThat((Boolean) JsonPath.read(response.body(),"$.data.historySaved")).isTrue();
+        assertThat((Integer) JsonPath.read(response.body(),"$.data.recordId")).isPositive();
         long uid = auth.authenticate("Bearer " + token).id();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recognition_record WHERE user_id=?",Integer.class,uid)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT predicted_text FROM recognition_record WHERE user_id=?",String.class,uid)).isEqualTo("00");
@@ -172,6 +174,9 @@ class RecognitionApiTests extends AuthenticatedApiTest {
         assertThat(initial.statusCode()).withFailMessage(initial.body()).isEqualTo(200);
         assertThat((String) JsonPath.read(initial.body(), "$.data.text")).isEqualTo("07");
         assertThat((Boolean) JsonPath.read(initial.body(), "$.data.historySaved")).isTrue();
+        long recordId = ((Number) JsonPath.read(initial.body(), "$.data.recordId")).longValue();
+        assertThat(recordId).isPositive();
+        assertThat(jdbc.queryForObject("SELECT id FROM recognition_record WHERE user_id=?", Long.class, uid)).isEqualTo(recordId);
         assertThat(forwarded.get().indexOf("image-fixture-0")).isLessThan(forwarded.get().indexOf("image-fixture-7"));
         assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo(initial.body());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM recognition_record WHERE user_id=?", Integer.class, uid)).isEqualTo(1);
