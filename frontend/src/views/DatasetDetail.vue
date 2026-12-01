@@ -11,16 +11,12 @@ import {
 import RemoteState from '../components/RemoteState.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { formatBeijingTime } from '../utils/time.js'
-import { clampPage, pageCount, splitModeText, datasetStatusText } from '../utils/dataset-admin.js'
+import { clampPage, pageCount, datasetSampleCount, datasetStatusText } from '../utils/dataset-admin.js'
 
 const PAGE_SIZE = 30
 const MAX_UPLOAD = 20
 const number = new Intl.NumberFormat('zh-CN')
 const digits = Array.from({ length: 10 }, (_, index) => index)
-const splits = [
-  { key: 'train', label: '训练集', desc: '参与权重更新' },
-  { key: 'test', label: '测试集', desc: '留出用于每轮评估' },
-]
 const templateUrl = import.meta.env.BASE_URL + 'digit-28x28-sample.png'
 
 const route = useRoute()
@@ -29,7 +25,6 @@ const datasetId = computed(() => String(route.params.datasetId || ''))
 const loading = ref(true)
 const loadError = ref('')
 const dataset = ref(null)
-const split = ref('train')
 const labelFilter = ref('all')
 const page = ref(1)
 const pageData = ref(null)
@@ -43,7 +38,6 @@ const fileInput = ref(null)
 const specOpen = ref(false)
 const statusOpen = ref(false)
 
-const currentSplit = computed(() => splits.find(item => item.key === split.value) || splits[0])
 const items = computed(() => pageData.value?.items || [])
 const total = computed(() => pageData.value?.total || 0)
 const lastPage = computed(() => pageCount(total.value, PAGE_SIZE))
@@ -55,11 +49,6 @@ const busy = computed(() => uploading.value || deleting.value)
 function goBack() {
   if (router.options.history.state.back) router.back()
   else router.push('/datasets')
-}
-
-function splitCount(key) {
-  if (!dataset.value) return '0'
-  return number.format(key === 'train' ? dataset.value.trainCount || 0 : dataset.value.validationCount || 0)
 }
 
 async function loadDataset() {
@@ -103,7 +92,6 @@ async function loadImages(retry = false) {
   imagesError.value = ''
   try {
     const data = await getAdminDatasetImages(id, {
-      split: split.value,
       page: page.value,
       size: PAGE_SIZE,
       label: labelFilter.value,
@@ -125,14 +113,6 @@ async function loadImages(retry = false) {
   } finally {
     imagesLoading.value = false
   }
-}
-
-async function switchSplit(key) {
-  if (split.value === key) return
-  split.value = key
-  page.value = 1
-  selectedNames.value = new Set()
-  await loadImages()
 }
 
 async function changeLabel(value) {
@@ -160,9 +140,9 @@ async function onFiles(event) {
   const label = uploadLabel.value
   uploading.value = true
   try {
-    const result = await uploadAdminDatasetImages(id, { split: split.value, label, files })
+    const result = await uploadAdminDatasetImages(id, { label, files })
     await loadDataset()
-    const probe = await getAdminDatasetImages(id, { split: split.value, page: 1, size: 1, label: 'all' })
+    const probe = await getAdminDatasetImages(id, { page: 1, size: 1, label: 'all' })
     labelFilter.value = 'all'
     page.value = pageCount(probe.total, PAGE_SIZE)
     await loadImages()
@@ -179,7 +159,7 @@ async function removeImages(names) {
   const id = datasetId.value
   deleting.value = true
   try {
-    await deleteAdminDatasetImages(id, split.value, names)
+    await deleteAdminDatasetImages(id, names)
     await loadDataset()
     page.value = clampPage(page.value, Math.max(0, total.value - names.length), PAGE_SIZE)
     selectedNames.value = new Set()
@@ -233,7 +213,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <RemoteState :loading="loading" :error="loadError" :empty="false" empty-title="数据集不存在" @retry="loadDataset">
+    <RemoteState :loading="loading" :error="loadError" @retry="refreshAll">
       <template v-if="dataset">
         <section class="panel summary-panel" aria-label="数据集概况">
           <div class="summary-row">
@@ -242,12 +222,9 @@ onMounted(async () => {
             <span class="status" :data-state="dataset.trainable ? 'done' : 'insufficient'">
               {{ datasetStatusText(dataset) }}
             </span>
-            <span class="summary-split mono">{{ splitModeText(dataset.splitMode) }}</span>
           </div>
           <div class="summary-row is-meta">
-            <span>训练集 <b class="mono">{{ splitCount('train') }}</b></span>
-            <span>测试集 <b class="mono">{{ splitCount('test') }}</b></span>
-            <span>共 <b class="mono">{{ number.format(dataset.imageCount || 0) }}</b> 张</span>
+            <span>共 <b class="mono">{{ number.format(datasetSampleCount(dataset)) }}</b> 张</span>
             <span>更新于 <b class="mono">{{ formatBeijingTime(dataset.updatedAt) }}</b></span>
             <button v-if="!dataset.trainable" type="button" class="reason-link" @click="statusOpen = true">
               暂不可用于训练 · 查看原因
@@ -258,22 +235,6 @@ onMounted(async () => {
 
         <section class="panel gallery" aria-label="数据集图片">
           <div class="gallery-head">
-            <div class="portfolio" role="tablist" aria-label="数据集划分">
-              <button
-                v-for="item in splits"
-                :key="item.key"
-                class="portfolio-tile"
-                :class="{ 'is-active': split === item.key }"
-                type="button"
-                role="tab"
-                :aria-selected="split === item.key"
-                @click="switchSplit(item.key)"
-              >
-                <span class="tile-label">{{ item.label }}</span>
-                <b class="tile-value mono">{{ splitCount(item.key) }}</b>
-                <span class="tile-desc">{{ item.desc }}</span>
-              </button>
-            </div>
             <div class="gallery-tools">
               <el-select
                 :model-value="labelFilter"
@@ -313,7 +274,7 @@ onMounted(async () => {
             </div>
           </div>
 
-          <ul class="label-legend" aria-label="当前划分的各类别数量">
+          <ul class="label-legend" aria-label="各类别数量">
             <li v-for="(count, digit) in classCounts" :key="digit">
               <span class="mono">{{ digit }}</span>
               <b class="mono">{{ count }}</b>
@@ -331,7 +292,7 @@ onMounted(async () => {
 
           <div v-if="imagesLoading" class="loading-line" role="progressbar" aria-label="加载图片" />
 
-          <ul v-if="items.length" class="asset-grid" :aria-label="currentSplit.label + '图片'">
+          <ul v-if="items.length" class="asset-grid" aria-label="样本图片">
             <li
               v-for="item in items"
               :key="item.name"
@@ -369,7 +330,7 @@ onMounted(async () => {
           </ul>
 
           <div v-else-if="!imagesLoading && !imagesError" class="empty">
-            <b>这个划分还没有图片</b>
+            <b>{{ labelFilter === 'all' ? '数据集还没有图片' : '当前标签没有图片' }}</b>
             <p>选择标签后点击「添加 28×28 图片」，一次可选一张或多张 PNG。</p>
           </div>
 
@@ -399,11 +360,10 @@ onMounted(async () => {
     </el-dialog>
 
     <el-dialog v-model="statusOpen" title="训练条件" width="min(460px, 92vw)" append-to-body>
-      <p class="spec-lead">满足以下全部条件后，数据集才会出现在训练与微调的选项里：</p>
+      <p class="spec-lead">数据集满足以下条件即可用于训练与微调。</p>
       <ul class="spec-list">
-        <li>至少 20 张图片，且 0–9 每个数字都有样本；</li>
-        <li>训练集覆盖十类，测试集非空；</li>
-        <li>所有图片都是 28×28 灰度 PNG。</li>
+        <li>至少 11 张有效且不重复的 28×28 灰度 PNG。</li>
+        <li>使用 0–9 标签，可以只提供部分数字类别。</li>
       </ul>
       <p v-if="dataset?.reasons?.length" class="spec-lead">当前未满足：</p>
       <ul v-if="dataset?.reasons?.length" class="spec-list is-warn">
@@ -450,11 +410,6 @@ onMounted(async () => {
   font-size: 10.5px;
 }
 
-.summary-split {
-  color: var(--ink-3);
-  font-size: 11px;
-}
-
 .summary-row.is-meta {
   color: var(--ink-3);
   font-size: 12px;
@@ -497,62 +452,6 @@ onMounted(async () => {
   gap: 10px 14px;
   flex-wrap: wrap;
   padding: 12px 16px 0;
-}
-
-.portfolio {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.portfolio-tile {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 8px 13px;
-  border: 1px solid var(--rule);
-  border-radius: var(--control-radius);
-  background: var(--paper);
-  color: var(--ink-3);
-  cursor: pointer;
-  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
-}
-
-.portfolio-tile:hover {
-  border-color: var(--rule-strong);
-}
-
-.portfolio-tile.is-active {
-  border-color: var(--accent);
-  background: #f7faff;
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.portfolio-tile:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.tile-label {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-2);
-}
-
-.portfolio-tile.is-active .tile-label {
-  color: var(--ink);
-}
-
-.tile-value {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.tile-desc {
-  font-size: 11px;
-  color: var(--ink-3);
 }
 
 .gallery-tools {

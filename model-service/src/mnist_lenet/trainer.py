@@ -103,7 +103,7 @@ class Trainer:
     def fit(self, model, train_loader, test_loader,
             criterion: nn.Module | None = None,
             resume_from: str | Path | None = None, on_epoch=None, stop_requested=None,
-            pause_requested=None):
+            pause_requested=None, *, save_weights=True):
         model = model.to(self.device)
         criterion = criterion or nn.CrossEntropyLoss()
         optimizer = self._build_optimizer(model)
@@ -156,8 +156,10 @@ class Trainer:
             except TrainingPaused:
                 self._save_pause_ckpt(model, optimizer, scheduler, epoch, best_acc, history, pause_state)
                 raise
-            test_loss, test_acc = evaluate_model(
-                model, test_loader, criterion, self.device, stop_requested=stop_requested)
+            test_loss, test_acc = (None, None)
+            if test_loader is not None:
+                test_loss, test_acc = evaluate_model(
+                    model, test_loader, criterion, self.device, stop_requested=stop_requested)
 
             if scheduler:
                 scheduler.step()
@@ -169,31 +171,33 @@ class Trainer:
             ):
                 history[k].append(v)
 
-            self.logger.info(
-                f"Epoch [{epoch:2d}/{epochs}] "
-                f"train_loss={train_loss:.4f} acc={train_acc:.2f}% | "
-                f"test_loss={test_loss:.4f} acc={test_acc:.2f}% | "
-                f"lr={lr_now:.2e} ({time.time()-t0:.1f}s)")
+            validation = f" | test_loss={test_loss:.4f} acc={test_acc:.2f}%" if test_acc is not None else ""
+            self.logger.info(f"Epoch [{epoch:2d}/{epochs}] train_loss={train_loss:.4f} "
+                             f"acc={train_acc:.2f}%{validation} | lr={lr_now:.2e} ({time.time()-t0:.1f}s)")
 
-            self._save_ckpt(self.ckpt_dir / "last.pth",
-                            model, optimizer, scheduler, epoch, best_acc, history)
-
-            if test_acc > best_acc:
-                best_acc = test_acc
-                self._save_ckpt(self.ckpt_dir / "best.pth",
+            if save_weights:
+                self._save_ckpt(self.ckpt_dir / "last.pth",
                                 model, optimizer, scheduler, epoch, best_acc, history)
-                torch.save(model.state_dict(), self.out_dir / "best_model.pth")
-                self.logger.info(f"  ↳ new best ({best_acc:.2f}%) saved")
+
+            if test_acc is not None and test_acc > best_acc:
+                best_acc = test_acc
+                if save_weights:
+                    self._save_ckpt(self.ckpt_dir / "best.pth",
+                                    model, optimizer, scheduler, epoch, best_acc, history)
+                    torch.save(model.state_dict(), self.out_dir / "best_model.pth")
+                    self.logger.info(f"  ↳ new best ({best_acc:.2f}%) saved")
 
             if on_epoch:
-                self._save_history(history)
+                self.save_history(history)
                 on_epoch(history)
 
         check_cancelled(stop_requested)
-        torch.save(model.state_dict(), self.out_dir / "final_model.pth")
-        self._save_history(history)
-        visualize.save_training_curves(history, self.fig_dir / "curves.png")
-        self.logger.info(f"done. best test acc = {best_acc:.2f}%")
+        if save_weights:
+            torch.save(model.state_dict(), self.out_dir / "final_model.pth")
+        self.save_history(history)
+        if test_loader is not None:
+            visualize.save_training_curves(history, self.fig_dir / "curves.png")
+            self.logger.info(f"done. best test acc = {best_acc:.2f}%")
         return model, history
 
     def _train_one_epoch(self, model, loader, criterion, optimizer, stop_requested=None,
@@ -243,7 +247,7 @@ class Trainer:
                         "correct": int(pause_state.get("correct", 0)),
                         "total": int(pause_state.get("total", 0))},
         }, str(self.ckpt_dir / "pause.pth"))
-        self._save_history(history)
+        self.save_history(history)
         self.logger.info(f"paused @ epoch {epoch} batch {batch}; pause.pth saved")
 
     # ---------- misc ----------
@@ -258,7 +262,7 @@ class Trainer:
             "history": history,
         }, str(path))
 
-    def _save_history(self, history: dict):
+    def save_history(self, history: dict):
         with (self.out_dir / "history.json").open("w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
         keys = ["epoch", "train_loss", "train_acc", "test_loss", "test_acc", "lr"]

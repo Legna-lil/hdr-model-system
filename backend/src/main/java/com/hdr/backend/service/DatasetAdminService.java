@@ -182,7 +182,7 @@ public class DatasetAdminService {
         requireAdmin(user);
         requireDatasetId(id);
         if (request == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少要删除的图片");
-        String split = requireSplit(request.split());
+        String split = requireSplit(request.split() == null ? "train" : request.split());
         List<String> names = request.names();
         if (names == null || names.isEmpty())
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要删除的图片");

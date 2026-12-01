@@ -10,6 +10,7 @@ import yaml
 
 from mnist_lenet.config import load_config
 from mnist_lenet.training_config import config_values
+from mnist_lenet.uploaded_datasets import CROSS_VALIDATION
 
 # Dataset comes from the existing ParquetMNIST training pipeline, not a guessed metric.
 EXPERIMENTS = {"lenet_mnist": {"dataset": "MNIST", "datasetId": "mnist", "modelId": "lenet-mnist-001"}}
@@ -49,6 +50,7 @@ class ExperimentRepository:
                         continue
                     catalog[directory.name] = {'directory': directory, 'dataset': state['datasetName'],
                         'datasetId': state['parameters']['datasetId'], 'modelId': 'model-' + directory.name,
+                        'validationStrategy': state['parameters'].get('validationStrategy'),
                         'trainedAt': state['finishedAt'], 'name': state['name'], 'kind': 'online', 'ownerId': state['ownerId']}
                 except (OSError, ValueError, KeyError, TypeError):
                     raise HTTPException(503, '在线实验元信息不可读') from None
@@ -274,20 +276,26 @@ class ExperimentRepository:
 
     def models(self, active_checkpoint=None):
         models = []
-        for experiment in self.list():
-            directory = self.directory(experiment["id"])
+        for identifier, info in self.catalog().items():
+            experiment = self.detail(identifier)
+            directory = self.directory(identifier)
             if (directory / DELETED_MODEL_MARKER).exists():
                 continue
             weights = self.weight_info(directory, active_checkpoint)
-            model_id = self.catalog()[experiment["id"]]["modelId"]
+            model_id = info["modelId"]
             name = MODEL_DISPLAY_NAMES.get(model_id) or experiment["trainingConfig"].get("modelName") or experiment["model"]
+            cross_validation = experiment["trainingConfig"].get("validationStrategy") == CROSS_VALIDATION
+            metrics = experiment["metrics"] if cross_validation else []
+            final_metric = metrics[-1] if metrics else None
             models.append({"id": model_id,
                            "ownerId": experiment.get('ownerId'), "datasetId": experiment["datasetId"],
                            "name": name, "architecture": experiment["model"],
-                           "version": None, "trainedAt": experiment['trainedAt'], "accuracy": experiment["bestAccuracy"],
-                           "bestEpoch": experiment["bestEpoch"], "experimentId": experiment["id"],
-                           "weightType": "state_dict", "metricSource": "history.json:test_acc",
-                           "defaultWeight": "best_model.pth", "snapshot": False, "snapshotSource": None, "jobId": None,
+                           "version": None, "trainedAt": experiment['trainedAt'],
+                           "accuracy": final_metric["testAccuracy"] if final_metric else experiment["bestAccuracy"],
+                           "bestEpoch": final_metric["epoch"] if final_metric else experiment["bestEpoch"], "experimentId": experiment["id"],
+                           "weightType": "state_dict",
+                           "metricSource": "cross_validation_5:last_epoch" if cross_validation else "history.json:test_acc",
+                           "defaultWeight": "final_model.pth" if cross_validation else "best_model.pth", "snapshot": False, "snapshotSource": None, "jobId": None,
                            "active": any(weight["active"] for weight in weights), "weights": weights})
         models.extend(self.snapshot_models(active_checkpoint))
         return models

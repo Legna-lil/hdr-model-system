@@ -157,7 +157,10 @@ def selected_predictor(request, model_id):
         directory = experiments.directory(experiment_id)
         if (directory / DELETED_MODEL_MARKER).exists():
             raise HTTPException(404, '模型已删除')
-        config_path, checkpoint_path = experiments.file(directory, 'config.yaml'), experiments.file(directory, 'best_model.pth')
+        strategy = catalog[experiment_id].get('validationStrategy')
+        checkpoint = 'final_model.pth' if strategy == uploaded_datasets.CROSS_VALIDATION else 'best_model.pth'
+        config_path = experiments.file(directory, 'config.yaml')
+        checkpoint_path = experiments.file(directory, checkpoint)
     try:
         predictor = Predictor(config_path, checkpoint_path)
         with torch.inference_mode():
@@ -259,12 +262,12 @@ def admin_dataset_images(dataset_id: str, split: str = 'train', page: int = 1,
 
 class DatasetImagesRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
-    split: str
+    split: str = "train"
     names: list[str] = Field(min_length=1, max_length=200)
 
 
 @app.post('/admin/datasets/{dataset_id}/images')
-def admin_add_dataset_images(dataset_id: str, split: str = Form(...), label: int = Form(..., ge=0, le=9),
+def admin_add_dataset_images(dataset_id: str, split: str = Form("train"), label: int = Form(..., ge=0, le=9),
                              files: list[UploadFile] = File(...)):
     if not 1 <= len(files) <= 200:
         raise HTTPException(400, '一次最多添加 200 张图片')

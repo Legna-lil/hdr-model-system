@@ -9,8 +9,9 @@ import TrainingDatasetImport from '../components/TrainingDatasetImport.vue'
 import { useRemote } from '../composables/useRemote'
 import { getTrainingOptions, createTrainingJob, api } from '../api'
 import { auth } from '../stores/auth.js'
-import { compatibleModels, validateTrainingParams } from '../utils/training-options'
+import { compatibleModels, validateTrainingParams, validationStrategies } from '../utils/training-options'
 import { resolveBaseModel } from '../utils/training-start'
+import { datasetSampleCount } from '../utils/dataset-admin.js'
 
 const { data, loading, error, reload } = useRemote(getTrainingOptions)
 const { data: modelData } = useRemote(api.models)
@@ -25,6 +26,7 @@ const baseModelId = ref('')
 const params = reactive({})
 const compatible = computed(() => compatibleModels(data.value, params.datasetId))
 const selectedDataset = computed(() => data.value?.datasets.find(d => d.datasetId === params.datasetId))
+const isUploadedDataset = computed(() => selectedDataset.value?.source === 'upload')
 const selectedModel = computed(() => data.value?.modelTypes.find(m => m.modelType === params.modelType))
 const empty = computed(() => !!data.value && (!data.value.datasets.length || !data.value.modelTypes.length))
 
@@ -102,7 +104,7 @@ const steps = [
   { label: '确认配置', hint: '核对一遍即将提交的参数，确认后开始真实训练。' },
 ]
 const stepFields = [
-  ['datasetId', 'modelType'],
+  ['datasetId', 'modelType', 'validationStrategy'],
   ['epochs', 'batchSize', 'learningRate', 'seed', 'optimizer', 'scheduler'],
   ['experimentName', 'modelName'],
   [],
@@ -114,7 +116,7 @@ const numericFields = [
   { key: 'seed', label: '随机种子', hint: '固定后结果可复现' },
 ]
 const rules = computed(() => Object.fromEntries(
-  ['datasetId', 'modelType', 'optimizer', 'scheduler', ...Object.keys(data.value?.constraints || {})].map(key => [key, [{
+  ['datasetId', 'modelType', 'validationStrategy', 'optimizer', 'scheduler', ...Object.keys(data.value?.constraints || {})].map(key => [key, [{
     validator: (_rule, _value, callback) => {
       const message = validateTrainingParams(params, data.value)[key]
       callback(message ? new Error(message) : undefined)
@@ -123,7 +125,11 @@ const rules = computed(() => Object.fromEntries(
 ))
 watch(data, (options, previous) => {
   if (options && !previous) {
-    Object.assign(params, options.defaults, { experimentName: '', modelName: '' })
+    Object.assign(params, options.defaults, {
+      validationStrategy: options.defaults.validationStrategy ?? 'holdout_80_20',
+      experimentName: '',
+      modelName: '',
+    })
     form.value?.clearValidate()
   }
 })
@@ -144,15 +150,10 @@ async function selectImportedDataset(datasetId) {
 }
 
 async function validateStep(index) {
-  // Fine-tune still validates the dataset; the architecture is derived from
-  // the base model and has no visible input of its own.
-  if (index === 0 && startMode.value === 'finetune') {
-    try {
-      await form.value.validateField(['datasetId'])
-      return true
-    } catch { return false }
-  }
-  const fields = stepFields[index]
+  // Fine-tuning derives the architecture from the base model.
+  const fields = stepFields[index]?.filter(key =>
+    (key !== 'modelType' || startMode.value === 'scratch') &&
+    (key !== 'validationStrategy' || isUploadedDataset.value))
   if (!fields?.length) return true
   try {
     await form.value.validateField(fields)
@@ -181,6 +182,7 @@ function goTo(index) {
 async function submit() {
   if (submitting.value) return
   const payload = { ...params }
+  if (!isUploadedDataset.value) delete payload.validationStrategy
   if (startMode.value === 'finetune') {
     if (!baseModels.value.length) { ElMessage.warning('还没有可微调的基础模型'); step.value = 0; return }
     if (!baseReady.value || baseProblems.value.length) { ElMessage.warning(baseProblems.value[0] || '请选择可用的基础模型'); step.value = 0; return }
@@ -276,6 +278,12 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
                     />
                     <span v-if="baseModels.length" class="field-hint">架构由该模型决定；数据集可以不同，例如用 MNIST 模型继续训练 EMNIST。</span>
                   </el-form-item>
+                  <el-form-item v-if="isUploadedDataset" label="验证策略" prop="validationStrategy">
+                    <el-select v-model="params.validationStrategy">
+                      <el-option v-for="(label, strategy) in validationStrategies" :key="strategy" :label="label" :value="strategy" />
+                    </el-select>
+                    <span v-if="params.validationStrategy === 'cross_validation_5'" class="field-hint">每折独立训练和验证，最后使用全量图片训练模型。</span>
+                  </el-form-item>
                 </div>
                 <p v-if="startMode === 'scratch' && selectedModel" class="muted step-note">
                   {{ selectedModel.name }} 与 {{ selectedDataset?.name }} 兼容；可用组合共 {{ compatible.length }} 个。
@@ -300,11 +308,11 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
                   <dl class="fields">
                     <div><dt>输入</dt><dd class="mono">{{ selectedDataset.inputShape.join(' × ') }}</dd></div>
                     <div><dt>类别</dt><dd class="mono">{{ selectedDataset.numClasses }} 类</dd></div>
-                    <div><dt>划分</dt><dd class="mono">{{ selectedDataset.supportedSplits.join(' / ') }}</dd></div>
+                    <div v-if="!isUploadedDataset"><dt>划分</dt><dd class="mono">{{ selectedDataset.supportedSplits.join(' / ') }}</dd></div>
                     <div><dt>版本</dt><dd class="mono">{{ selectedDataset.datasetVersion ?? '未记录' }}</dd></div>
-                    <div v-if="selectedDataset.source === 'upload'">
-                      <dt>训练 / 验证样本</dt>
-                      <dd class="mono">{{ selectedDataset.trainCount }} / {{ selectedDataset.validationCount }}</dd>
+                    <div v-if="isUploadedDataset">
+                      <dt>有效图片</dt>
+                      <dd class="mono">{{ datasetSampleCount(selectedDataset) }} 张</dd>
                     </div>
                     <div><dt>归一化</dt><dd class="mono">mean {{ selectedDataset.normalization.mean.join(', ') }} · std {{ selectedDataset.normalization.std.join(', ') }}</dd></div>
                   </dl>
@@ -355,6 +363,7 @@ const displayName = value => (value && String(value).trim() ? value : '系统生
               <div v-show="step === 3" class="step-body">
                 <dl class="fields summary-fields">
                   <div><dt>数据集</dt><dd>{{ selectedDataset?.name || '未选择' }}</dd></div>
+                  <div v-if="isUploadedDataset"><dt>验证策略</dt><dd>{{ validationStrategies[params.validationStrategy] }}</dd></div>
                   <div><dt>模型结构</dt><dd>{{ selectedModel?.name || '未选择' }}</dd></div>
                   <div>
                     <dt>训练起点</dt>

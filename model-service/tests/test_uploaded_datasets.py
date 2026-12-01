@@ -84,8 +84,8 @@ class UploadedDatasetTests(unittest.TestCase):
         preview = response.json()
         self.assertIsNone(preview["datasetId"])
         self.assertEqual(preview["classCounts"], [3] * 10)
-        self.assertEqual((preview["trainCount"], preview["validationCount"], preview["duplicateCount"]), (20, 10, 1))
-        self.assertEqual(preview["splitMode"], "auto")
+        self.assertEqual((preview["trainCount"], preview["validationCount"], preview["duplicateCount"]), (30, 0, 1))
+        self.assertEqual(preview["splitMode"], "pool")
         self.assertEqual([image["label"] for image in preview["previews"]], list(range(10)))
         self.assertFalse(self.root.exists())
 
@@ -101,7 +101,7 @@ class UploadedDatasetTests(unittest.TestCase):
         options = self.options(7)
         metadata = next(item for item in options["datasets"] if item["datasetId"] == identifier)
         self.assertEqual(metadata["source"], "upload")
-        self.assertEqual(metadata["supportedSplits"], ["train", "validation"])
+        self.assertEqual(metadata["supportedSplits"], ["pool"])
         self.assertEqual(metadata["availability"], "available")
         self.assertTrue(metadata["trainable"])
         self.assertEqual({item["modelType"] for item in options["compatibility"] if
@@ -113,15 +113,15 @@ class UploadedDatasetTests(unittest.TestCase):
         cfg = to_yaml_config(parameters, owner_id=8)
         self.assertEqual(cfg["data"]["dataset_version"], saved["datasetVersion"])
         train, validation = build_dataloaders(cfg)
-        self.assertEqual((len(train.dataset), len(validation.dataset)), (20, 10))
+        self.assertEqual((len(train.dataset), len(validation.dataset)), (24, 6))
         images, labels = next(iter(train))
         self.assertEqual(tuple(images.shape), (4, 1, 28, 28))
-        self.assertEqual(sorted(validation.dataset.tensors[1].tolist()), list(range(10)))
+        self.assertEqual(cfg["data"]["validation_strategy"], "holdout_80_20")
         self.assertTrue(all(0 <= label <= 9 for label in labels.tolist()))
 
     def test_rejects_missing_invalid_conflicting_or_excessive_data_without_saving(self):
         cases = [
-            (dataset_zip(missing=7), "缺少数字 7", 400),
+            (layout_zip(train_counts=[10]), "至少需要 11", 400),
             (dataset_zip(extra={"3/broken.jpg": b"invalid"}), "broken.jpg", 400),
             (dataset_zip(extra={"3/conflict.png": digit_image(8, 0)}), "标签冲突", 400),
             (dataset_zip(extra={"unlabelled.png": digit_image(1, 0)}), "目录结构", 400),
@@ -165,46 +165,33 @@ class UploadedDatasetTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["classCounts"][5], 4)
 
-    def test_explicit_train_test_folders_are_kept(self):
-        content = layout_zip(train_counts=[3] * 10, test_counts=[2] * 10)
-        preview = self.upload(content)
-        self.assertEqual(preview.status_code, 200, preview.text)
-        body = preview.json()
-        self.assertEqual(body["splitMode"], "explicit")
-        self.assertEqual((body["trainCount"], body["validationCount"]), (30, 20))
-        self.assertEqual(body["classCounts"], [5] * 10)
+    def test_rejects_explicit_train_test_folders(self):
+        response = self.upload(layout_zip(train_counts=[3] * 10, test_counts=[2] * 10))
+        self.assertEqual(response.status_code, 400, response.text)
 
-        saved = self.upload(content, validate=False).json()
-        options = self.options(7)
-        metadata = next(item for item in options["datasets"] if item["datasetId"] == saved["datasetId"])
-        self.assertEqual(metadata["splitMode"], "explicit")
-        parameters = {**options["defaults"], "datasetId": saved["datasetId"], "epochs": 1, "batchSize": 4}
-        train, validation = build_dataloaders(to_yaml_config(parameters, owner_id=7))
-        self.assertEqual((len(train.dataset), len(validation.dataset)), (30, 20))
+    def test_accepts_eleven_unique_images_of_one_digit(self):
+        response = self.upload(layout_zip(train_counts=[11]))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["sampleCount"], 11)
+        self.assertEqual(response.json()["classCounts"], [11] + [0] * 9)
 
-    def test_requires_twenty_images_and_every_digit(self):
-        nineteen = self.upload(layout_zip(train_counts=[1] * 9 + [0], test_counts=[1] * 9 + [1]))
-        self.assertEqual(nineteen.status_code, 400, nineteen.text)
-        self.assertIn("至少需要 20", nineteen.json()["detail"])
-
-        missing_digit = self.upload(layout_zip(train_counts=[11] + [1] * 8, test_counts=[1] * 9))
-        self.assertEqual(missing_digit.status_code, 400, missing_digit.text)
-        self.assertIn("缺少数字 9", missing_digit.json()["detail"])
-
-        missing_train_digit = self.upload(layout_zip(train_counts=[1] * 9, test_counts=[2] * 10))
-        self.assertEqual(missing_train_digit.status_code, 400, missing_train_digit.text)
-        self.assertIn("训练集缺少数字 9", missing_train_digit.json()["detail"])
-
-        accepted = self.upload(layout_zip(train_counts=[1] * 10, test_counts=[1] * 10))
-        self.assertEqual(accepted.status_code, 200, accepted.text)
-        self.assertEqual((accepted.json()["trainCount"], accepted.json()["validationCount"]), (10, 10))
-
-    def test_flat_layout_auto_split_keeps_single_images_in_train(self):
-        counts = [11] + [1] * 9
-        preview = self.upload(layout_zip(train_counts=counts))
-        self.assertEqual(preview.status_code, 200, preview.text)
-        body = preview.json()
-        self.assertEqual(body["splitMode"], "auto")
-        self.assertEqual(body["trainCount"], 18)
-        self.assertEqual(body["validationCount"], 2)
-        self.assertEqual(body["classCounts"], counts)
+    def test_70_30_and_five_fold_cover_pool_without_overlap(self):
+        saved = self.upload(layout_zip(train_counts=[11]), validate=False).json()
+        base = {**self.options()["defaults"], "datasetId": saved["datasetId"], "epochs": 1, "batchSize": 4}
+        holdout = to_yaml_config({**base, "validationStrategy": "holdout_70_30"})
+        train, validation = build_dataloaders(holdout)
+        self.assertEqual((len(train.dataset), len(validation.dataset)), (8, 3))
+        with self.assertRaisesRegex(ValueError, "validationStrategy"):
+            to_yaml_config({**base, "validationStrategy": "wrong"})
+        from mnist_lenet.uploaded_datasets import cross_validation_loaders
+        cfg = to_yaml_config({**base, "validationStrategy": "cross_validation_5"})
+        folds, full = cross_validation_loaders(cfg)
+        samples = lambda loader: {image.numpy().tobytes() for image in loader.dataset.tensors[0]}
+        validation_samples = set()
+        self.assertEqual(len(folds), 5)
+        for train, validation in folds:
+            self.assertFalse(samples(train) & samples(validation))
+            self.assertEqual(samples(train) | samples(validation), samples(full))
+            self.assertFalse(validation_samples & samples(validation))
+            validation_samples.update(samples(validation))
+        self.assertEqual(validation_samples, samples(full))

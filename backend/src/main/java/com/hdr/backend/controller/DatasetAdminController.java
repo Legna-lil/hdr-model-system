@@ -39,7 +39,7 @@ public class DatasetAdminController {
 
     @PostMapping(value = "/{id}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<UploadResult> upload(@RequestAttribute("authUser") AuthUserInfo user, @PathVariable String id,
-                                            @RequestParam("split") String split,
+                                            @RequestParam(defaultValue = "train") String split,
                                             @RequestParam("label") int label,
                                             @RequestParam(value = "files", required = false)
                                             List<MultipartFile> files) {

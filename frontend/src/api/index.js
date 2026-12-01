@@ -78,14 +78,13 @@ export const deleteModel = id => http.delete('/models/' + encodeURIComponent(id)
 
 export const listAdminDatasets = () => http.get('/admin/datasets')
 export const createAdminDataset = name => http.post('/admin/datasets', { name })
-export const getAdminDatasetImages = (id, { split, page, size, label = 'all' }) =>
-  http.get('/admin/datasets/' + encodeURIComponent(id) + '/images', { params: { split, page, size, label } })
-export function uploadAdminDatasetImages(id, { split, label, files }) {
+export const getAdminDatasetImages = (id, { page, size, label = 'all' }) =>
+  http.get('/admin/datasets/' + encodeURIComponent(id) + '/images', { params: { page, size, label } })
+export function uploadAdminDatasetImages(id, { label, files }) {
   const form = new FormData()
-  form.append('split', split)
   form.append('label', String(label))
   for (const file of files) form.append('files', file, file.name)
   return http.post('/admin/datasets/' + encodeURIComponent(id) + '/images', form, { timeout: 120000 })
 }
-export const deleteAdminDatasetImages = (id, split, names) =>
-  http.delete('/admin/datasets/' + encodeURIComponent(id) + '/images', { data: { split, names } })
+export const deleteAdminDatasetImages = (id, names) =>
+  http.delete('/admin/datasets/' + encodeURIComponent(id) + '/images', { data: { names } })

@@ -11,14 +11,13 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 axios.defaults.adapter = async ({ method, url, data }) => {
   requests.push({ method, url, data })
-  if (rejectPreflight) return { data: { code: 400, message: '数字 7 至少需要 2 张有效图片' } }
+  if (rejectPreflight) return { data: { code: 400, message: '至少需要 11 张有效且不重复的图片' } }
   return { data: { code: 200, data: {
     datasetId: data.get('validateOnly') === 'true' ? null : datasetId,
     name: '手写数字',
     datasetVersion: '0123456789ab',
-    classCounts: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5],
-    trainCount: 40,
-    validationCount: 10,
+    classCounts: [0, 5, 0, 0, 0, 0, 0, 6, 0, 0],
+    sampleCount: 11,
     duplicateCount: 0,
     previews: [],
   } } }
@@ -32,6 +31,8 @@ test('preflight and import use the same named ZIP and distinct multipart flags',
 
   assert.equal(preview.datasetId, null)
   assert.equal(saved.datasetId, datasetId)
+  assert.equal(preview.sampleCount, 11)
+  assert.deepEqual(preview.classCounts, [0, 5, 0, 0, 0, 0, 0, 6, 0, 0])
   assert.deepEqual(requests.map(({ method, url, data }) => [
     method, url, data.get('file').name, data.get('name'), data.get('validateOnly'),
   ]), [
@@ -53,5 +54,5 @@ test('client rejects an invalid name, file extension, or archive size before upl
 
 test('preflight surfaces the backend validation message', async () => {
   rejectPreflight = true
-  await assert.rejects(uploadTrainingDataset(zip, '手写数字', true), /数字 7 至少需要 2 张有效图片/)
+  await assert.rejects(uploadTrainingDataset(zip, '手写数字', true), /至少需要 11 张/)
 })

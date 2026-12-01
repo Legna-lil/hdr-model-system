@@ -165,6 +165,17 @@ class DatasetAdminApiTests extends AuthenticatedApiTest {
         assertThat(tooLarge.statusCode()).isEqualTo(413);
     }
 
+    @Test void uploadAndDeleteCanOmitSplitForTheUnifiedPool() throws Exception {
+        var uploaded = upload(token, DATASET_ID, null, "3", 1);
+        assertThat(uploaded.statusCode()).isEqualTo(200);
+        assertThat(lastRequest.get()).contains("name=\"split\"", "train");
+        var deleted = send(HttpRequest.newBuilder(uri("/admin/datasets/" + DATASET_ID + "/images"))
+            .header("Content-Type", "application/json")
+            .method("DELETE", HttpRequest.BodyPublishers.ofString("{\"names\":[\"" + IMAGE + "\"]}")), token);
+        assertThat(deleted.statusCode()).isEqualTo(200);
+        assertThat(lastRequest.get()).contains("\"split\":\"train\"");
+    }
+
     @Test void deletesSelectedImagesAndPreservesUpstreamErrors() throws Exception {
         var deleted = send(HttpRequest.newBuilder(uri("/admin/datasets/" + DATASET_ID + "/images"))
             .header("Content-Type", "application/json")
@@ -205,8 +216,9 @@ class DatasetAdminApiTests extends AuthenticatedApiTest {
 
     private HttpResponse<String> upload(String bearer, String id, String split, String label, int files,
                                         String contentType, int size) throws Exception {
-        String beginning = "--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"split\"\r\n\r\n"
-            + split + "\r\n--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"label\"\r\n\r\n"
+        String splitPart = split == null ? "" : "--" + BOUNDARY
+            + "\r\nContent-Disposition: form-data; name=\"split\"\r\n\r\n" + split + "\r\n";
+        String beginning = splitPart + "--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"label\"\r\n\r\n"
             + label + "\r\n";
         var publisher = HttpRequest.BodyPublishers.ofString(beginning);
         for (int index = 0; index < files; index++) {

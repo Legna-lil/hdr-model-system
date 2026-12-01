@@ -5,6 +5,7 @@ import re
 
 from .config import load_config
 from .datasets import DEFAULT_CONFIG, dataset_catalog, dataset_entry, dataset_info
+from .uploaded_datasets import HOLDOUT_DEFAULT, VALIDATION_STRATEGIES
 from .models import model_capabilities, check_compatibility
 
 OPTIMIZERS = ("adam", "adamw", "sgd")
@@ -29,7 +30,8 @@ def config_values(cfg: dict, *, legacy_dataset="mnist"):
             "scheduler": (training.get("scheduler") or {}).get("type"),
             "seed": cfg.get("experiment", {}).get("seed"),
             "experimentName": cfg.get("experiment", {}).get("name"),
-            "modelName": cfg.get("model", {}).get("display_name")}
+            "modelName": cfg.get("model", {}).get("display_name"),
+            "validationStrategy": data.get("validation_strategy")}
 
 
 def validate_options(values: dict, *, cache_dir=None, owner_id=None):
@@ -51,6 +53,14 @@ def validate_options(values: dict, *, cache_dir=None, owner_id=None):
     if values.get("scheduler") not in SCHEDULERS:
         raise ValueError("不支持的 scheduler")
     dataset = dataset_info(values.get("datasetId"), cache_dir=cache_dir, owner_id=owner_id)
+    strategy = values.get("validationStrategy")
+    if dataset.get("source") == "upload":
+        if strategy is None:
+            values["validationStrategy"] = HOLDOUT_DEFAULT
+        elif strategy not in VALIDATION_STRATEGIES:
+            raise ValueError("不支持的 validationStrategy")
+    elif strategy is not None:
+        raise ValueError("内置数据集使用固定划分，不支持 validationStrategy")
     model = next((m for m in model_capabilities() if m["modelType"] == values.get("modelType")), None)
     if model is None:
         raise ValueError("未注册的模型架构")
@@ -87,6 +97,8 @@ def to_yaml_config(values: dict, base: dict | None = None, *, owner_id=None):
     cfg = copy.deepcopy(base) if base is not None else load_config(DEFAULT_CONFIG)
     entry = dataset_entry(values["datasetId"], owner_id)
     cfg["data"] = {**entry["default_data"], "dataset_id": values["datasetId"], "batch_size": values["batchSize"]}
+    if values.get("validationStrategy") is not None:
+        cfg["data"]["validation_strategy"] = values["validationStrategy"]
     cfg["model"].update(name=values["modelType"], num_classes=entry["metadata"]["numClasses"])
     cfg["model"].pop("display_name", None)
     if values.get("modelName") is not None:

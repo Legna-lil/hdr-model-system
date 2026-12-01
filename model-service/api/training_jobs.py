@@ -1,4 +1,5 @@
 """Local single-worker training with durable state, cancellation and pause/resume."""
+from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
@@ -13,6 +14,7 @@ from fastapi import HTTPException
 from mnist_lenet.datasets import ROOT, dataset_info
 from mnist_lenet.training_config import to_yaml_config
 from mnist_lenet.trainer import TrainingCancelled, TrainingPaused
+from mnist_lenet.uploaded_datasets import CROSS_VALIDATION
 
 ACTIVE = {'QUEUED', 'RUNNING', 'CANCELLING', 'PAUSING'}
 CANCELLABLE = ACTIVE | {'PAUSED'}
@@ -66,21 +68,16 @@ def default_model_resolver(model_id):
     return ExperimentRepository(ROOT / 'runs').model_weights(model_id)
 
 
-def run_training(cfg, report, stop_requested):
-    from mnist_lenet.data import build_dataloaders
+def _fit(cfg, loaders, report, stop_requested, *, resume_from=None, init_weights=None, pause_requested=None, save_weights=True):
     from mnist_lenet.models import build_model
     from mnist_lenet.trainer import Trainer, check_cancelled
     from mnist_lenet.utils import set_seed
     import torch
 
-    pause_requested = getattr(stop_requested, 'pause_requested', None)
-    resume_from = getattr(stop_requested, 'resume_from', None)
-    init_weights = getattr(stop_requested, 'init_weights', None)
     check_cancelled(stop_requested)
     set_seed(cfg['experiment']['seed'])
-    loaders = build_dataloaders(cfg)
-    check_cancelled(stop_requested)
-    model = build_model(cfg['model']['name'], num_classes=cfg['model']['num_classes'], dropout=cfg['model'].get('dropout', 0.3))
+    model = build_model(cfg['model']['name'], num_classes=cfg['model']['num_classes'],
+                        dropout=cfg['model'].get('dropout', 0.3))
     if init_weights and not resume_from:
         state = torch.load(init_weights, map_location='cpu')
         if isinstance(state, dict) and 'model' in state:
@@ -91,12 +88,80 @@ def run_training(cfg, report, stop_requested):
             raise RuntimeError(f'基础模型权重与本次模型结构不匹配：{error}') from error
     trainer = Trainer(cfg)
     try:
-        trainer.fit(model, *loaders, resume_from=resume_from, on_epoch=report,
-                    stop_requested=stop_requested, pause_requested=pause_requested)
+        _, history = trainer.fit(model, *loaders, resume_from=resume_from, on_epoch=report,
+                                 stop_requested=stop_requested, pause_requested=pause_requested, save_weights=save_weights)
     finally:
         for handler in trainer.logger.handlers:
             handler.close()
         trainer.logger.handlers.clear()
+    return trainer, history
+
+
+def run_training(cfg, report, stop_requested):
+    from mnist_lenet.data import build_dataloaders
+    from mnist_lenet.trainer import check_cancelled
+
+    check_cancelled(stop_requested)
+    resume_from = getattr(stop_requested, 'resume_from', None)
+    init_weights = getattr(stop_requested, 'init_weights', None)
+    if cfg['data'].get('validation_strategy') == CROSS_VALIDATION:
+        if resume_from:
+            raise ValueError('五折交叉验证不支持断点恢复')
+        _run_cross_validation(cfg, report, stop_requested, init_weights)
+        return
+    _fit(cfg, build_dataloaders(cfg), report, stop_requested, resume_from=resume_from,
+         init_weights=init_weights, pause_requested=getattr(stop_requested, 'pause_requested', None))
+
+
+def _run_cross_validation(cfg, report, stop_requested, init_weights):
+    from mnist_lenet.trainer import check_cancelled
+    from mnist_lenet.uploaded_datasets import cross_validation_loaders
+    from mnist_lenet.visualize import save_training_curves
+
+    folds, full = cross_validation_loaders(cfg)
+    experiment = cfg['experiment']
+    epochs = cfg['training']['epochs']
+    total_steps = (len(folds) + 1) * epochs
+    histories = []
+    train_sizes = []
+    validation_sizes = []
+
+    def progress(stage, index):
+        def report_stage(history):
+            epoch = history['epoch'][-1]
+            report(completed=index * epochs + epoch, total_steps=total_steps,
+                   stage=f'{stage} Epoch {epoch}/{epochs}')
+        return report_stage
+
+    for index, (train, validation) in enumerate(folds):
+        fold_cfg = deepcopy(cfg)
+        fold_cfg['experiment'].update(
+            name=str(index + 1),
+            output_dir=str(Path(experiment['output_dir']) / experiment['name'] / 'folds'),
+            seed=(experiment['seed'] + index) % 2**32,
+        )
+        _, history = _fit(fold_cfg, (train, validation), progress(f'第 {index + 1}/5 折', index),
+                          stop_requested, init_weights=init_weights, save_weights=False)
+        histories.append(history)
+        train_sizes.append(len(train.dataset))
+        validation_sizes.append(len(validation.dataset))
+
+    history = {'epoch': histories[0]['epoch'], 'lr': histories[0]['lr']}
+    for key, sizes in (('train_loss', train_sizes), ('train_acc', train_sizes),
+                       ('test_loss', validation_sizes), ('test_acc', validation_sizes)):
+        history[key] = [sum(fold[key][epoch] * size for fold, size in zip(histories, sizes)) / sum(sizes)
+                        for epoch in range(epochs)]
+
+    trainer, _ = _fit(cfg, (full, None), progress('全量训练', len(folds)),
+                      stop_requested, init_weights=init_weights)
+    check_cancelled(stop_requested)
+    trainer.save_history(history)
+    save_training_curves(history, trainer.fig_dir / 'curves.png')
+    report(history)
+
+
+def _is_cross_validation(job):
+    return job.get('config', {}).get('data', {}).get('validation_strategy') == CROSS_VALIDATION
 
 
 class JobManager:
@@ -147,7 +212,9 @@ class JobManager:
     def recover(self, job):
         """A restart never continues by itself; keep the last checkpoint resumable."""
         checkpoint = self.checkpoint(job['id'])
-        if checkpoint.is_file():
+        if _is_cross_validation(job):
+            self.update(job['id'], status='FAILED', error='服务重启，五折交叉验证已中断；请重新提交', finishedAt=now())
+        elif checkpoint.is_file():
             self.update(job['id'], status='PAUSED', pausedAt=now(),
                         logs=(job.get('logs') or [])[-199:] + ['服务重启，训练已中断；可从最后一个断点恢复'])
         else:
@@ -199,7 +266,7 @@ class JobManager:
 
     def create(self, parameters, owner_id, owner_name):
         expected = {'datasetId', 'modelType', 'epochs', 'batchSize', 'learningRate', 'optimizer',
-                    'scheduler', 'seed', 'experimentName', 'modelName', 'baseModelId'}
+                    'scheduler', 'seed', 'experimentName', 'modelName', 'baseModelId', 'validationStrategy'}
         if parameters.keys() - expected:
             raise HTTPException(400, '包含不支持的训练参数')
         base_model_id = parameters.get('baseModelId') or None
@@ -229,6 +296,8 @@ class JobManager:
             cfg['experiment'].update(name=identifier, output_dir=str(self.root))
             cfg['data'].update(cache_dir=str((ROOT / cfg['data']['cache_dir']).resolve()), allow_download=False, num_workers=0)
             cfg['device'] = 'cpu'
+            if cfg['data'].get('validation_strategy') is not None:
+                training_parameters['validationStrategy'] = cfg['data']['validation_strategy']
             job = {'id': identifier, 'name': training_parameters.get('experimentName') or identifier,
                    'ownerId': owner_id, 'ownerName': owner_name, 'status': 'QUEUED',
                    'createdAt': now(), 'updatedAt': now(), 'startedAt': None, 'finishedAt': None, 'pausedAt': None,
@@ -247,7 +316,15 @@ class JobManager:
             return self.get(identifier)
 
     def run(self, identifier, resume=False):
-        def report(history):
+        def report(history=None, *, completed=None, total_steps=None, stage=None):
+            if history is None:
+                with self.lock:
+                    job = self.get(identifier)
+                    elapsed = seconds_since(job.get('startedAt'))
+                    self.update(identifier, progress=min(99, round(completed / total_steps * 100)),
+                                etaSeconds=round(elapsed / completed * (total_steps - completed)),
+                                logs=(job['logs'] + [stage])[-200:])
+                return
             columns = {'trainLoss': 'train_loss', 'testLoss': 'test_loss', 'trainAccuracy': 'train_acc', 'testAccuracy': 'test_acc', 'learningRate': 'lr'}
             rows = [{'epoch': epoch, **{key: history[value][i] for key, value in columns.items()}}
                     for i, epoch in enumerate(history['epoch'])]
@@ -258,7 +335,7 @@ class JobManager:
                 total = job['parameters']['epochs']
                 elapsed = seconds_since(job.get('startedAt'))
                 eta = round(elapsed / len(rows) * max(0, total - len(rows))) if rows and total else None
-                self.update(identifier, metrics=rows, epochCount=len(rows), progress=round(len(rows) / total * 100),
+                self.update(identifier, metrics=rows, epochCount=len(rows), progress=(99 if _is_cross_validation(job) else round(len(rows) / total * 100)),
                             bestAccuracy=best['testAccuracy'], bestEpoch=best['epoch'], etaSeconds=eta,
                             logs=(job['logs'] + [log])[-200:])
         try:
@@ -300,6 +377,8 @@ class JobManager:
     def pause(self, identifier):
         with self.lock:
             job = self.get(identifier)
+            if _is_cross_validation(job):
+                raise HTTPException(409, '五折交叉验证不支持暂停和恢复')
             if job['status'] == 'PAUSING':
                 return job
             if job['status'] != 'RUNNING':
@@ -335,6 +414,8 @@ class JobManager:
         import torch
         with self.lock:
             job = self.get(identifier)
+            if _is_cross_validation(job):
+                raise HTTPException(409, '五折交叉验证使用成功后发布的全量训练权重')
             if job['status'] not in ('RUNNING', 'PAUSING', 'PAUSED'):
                 raise HTTPException(409, '只有未结束的任务可以存储中间权重')
             directory = self.directory(identifier)
@@ -376,6 +457,8 @@ class JobManager:
     def resume(self, identifier):
         with self.lock:
             job = self.get(identifier)
+            if _is_cross_validation(job):
+                raise HTTPException(409, '五折交叉验证不支持暂停和恢复')
             if job['status'] != 'PAUSED':
                 raise HTTPException(409, '只有已暂停的任务可以恢复')
             if self.closed:

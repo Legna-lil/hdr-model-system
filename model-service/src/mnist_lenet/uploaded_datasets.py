@@ -6,7 +6,6 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-import random
 import re
 import secrets
 import shutil
@@ -29,13 +28,18 @@ MAX_ITEMS = 4000
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_PAGE_SIZE = 200
 MAX_BATCH = 200
-MIN_TOTAL = 20
+MIN_TOTAL = 11
 CANVAS = 28
 LABELS = tuple(str(digit) for digit in range(10))
-SPLITS = ("train", "validation")
-SPLIT_FILES = {"train": "train.npz", "validation": "validation.npz"}
-# Public split names used by the management UI; "test" is the held-out validation split.
-SPLIT_ALIASES = {"train": "train", "test": "validation", "validation": "validation"}
+POOL = "pool"
+POOL_FILE = "pool.npz"
+LEGACY_FILES = {"train": "train.npz", "validation": "validation.npz"}
+HOLDOUT_DEFAULT = "holdout_80_20"
+CROSS_VALIDATION = "cross_validation_5"
+HOLDOUT_FRACTIONS = {HOLDOUT_DEFAULT: 0.2, "holdout_70_30": 0.3}
+VALIDATION_STRATEGIES = (*HOLDOUT_FRACTIONS, CROSS_VALIDATION)
+# Fixed preprocessing avoids using holdout or fold statistics during training.
+NORMALIZATION = {"mean": [0.1307], "std": [0.3081]}
 IMAGES_DIR = "images"
 IMAGE_NAME = re.compile(r"[0-9a-f]{16}\.png")
 # The dataset standard is one 28×28 8-bit grayscale PNG per single digit.
@@ -111,42 +115,19 @@ def _zip_file_entries(archive):
 
 
 def _image_entries(archive):
-    """Yield (split, label, entry, image_format); split is None for a flat 0–9 layout."""
     files = _zip_file_entries(archive)
     firsts = {parts[0] for parts, _ in files}
-    known = set(LABELS) | {"train", "test"}
-    wrapper = ()
-    if not firsts <= known:
-        if len(firsts) != 1:
-            raise ValueError("目录结构应为 0–9，或 train/test 下再分 0–9，最多允许一层外部文件夹")
-        wrapper = (next(iter(firsts)),)
-    rows = []
+    depth = 0 if firsts <= set(LABELS) else 1
+    if depth and (len(firsts) != 1 or firsts & {"train", "test", "validation"}):
+        raise ValueError("目录结构应为 0–9，最多允许一层外部文件夹")
     for parts, entry in files:
-        if wrapper and parts[:1] != wrapper:
-            raise ValueError("ZIP 中的图片必须位于同一个外层文件夹下")
-        tail = parts[len(wrapper):]
-        if len(tail) not in (2, 3):
-            raise ValueError(f"图片路径层级不正确：{entry.filename}")
-        rows.append((tail, entry))
-    split_heads = {tail[0] for tail, _ in rows if len(tail) == 3}
-    label_heads = {tail[0] for tail, _ in rows if len(tail) == 2}
-    if split_heads and label_heads:
-        raise ValueError("数据集不能同时混用 train/test 划分与顶层 0–9 目录")
-    if split_heads and split_heads != {"train", "test"}:
-        raise ValueError("显式划分必须同时包含 train 和 test 目录")
-    for tail, entry in rows:
-        if len(tail) == 3:
-            split, label = tail[0], tail[1]
-            if split not in ("train", "test"):
-                raise ValueError(f"划分目录必须是 train 或 test：{entry.filename}")
-        else:
-            split, label = None, tail[0]
-        if label not in LABELS:
+        tail = parts[depth:]
+        if len(tail) != 2 or tail[0] not in LABELS:
             raise ValueError(f"图片必须放在 0–9 对应的类别目录：{entry.filename}")
         suffix = Path(tail[-1]).suffix.lower()
         if suffix not in IMAGE_FORMATS:
             raise ValueError(f"仅支持 28×28 灰度 PNG 图片：{entry.filename}")
-        yield split, int(label), entry, IMAGE_FORMATS[suffix]
+        yield int(tail[0]), entry, IMAGE_FORMATS[suffix]
 
 
 def dataset_pixels(image):
@@ -173,14 +154,10 @@ def dataset_pixels(image):
 
 
 def _read_samples(archive):
-    entries = list(_image_entries(archive))
-    mode = "split" if entries[0][0] is not None else "flat"
-    groups = ({"train": [dict() for _ in LABELS], "test": [dict() for _ in LABELS]}
-              if mode == "split" else {"all": [dict() for _ in LABELS]})
+    classes = [dict() for _ in LABELS]
     seen_at = {}
     duplicate_count = 0
-    for split, label, entry, image_format in entries:
-        group = split or "all"
+    for label, entry, image_format in _image_entries(archive):
         try:
             raw = archive.read(entry)
             with Image.open(io.BytesIO(raw), formats=(image_format,)) as image:
@@ -191,62 +168,34 @@ def _read_samples(archive):
         except ValueError as error:
             raise ValueError(f"{entry.filename}：{error}") from None
         digest = hashlib.sha256(np.ascontiguousarray(pixels).tobytes()).digest()
-        previous = seen_at.setdefault(digest, (label, group))
-        if previous[0] != label:
-            raise ValueError(f"标签冲突：{entry.filename} 与类别 {previous[0]} 中的图片内容相同")
-        if previous[1] != group:
-            raise ValueError(f"同一张图片不能同时出现在训练集和测试集：{entry.filename}")
-        if digest in groups[group][label]:
+        previous = seen_at.setdefault(digest, label)
+        if previous != label:
+            raise ValueError(f"标签冲突：{entry.filename} 与类别 {previous} 中的图片内容相同")
+        if digest in classes[label]:
             duplicate_count += 1
         else:
-            groups[group][label][digest] = pixels
-    return mode, groups, duplicate_count
+            classes[label][digest] = pixels
+    return classes, duplicate_count
 
 
-def _flatten(classes):
-    return [(group[key], label) for label, group in enumerate(classes) for key in sorted(group)]
-
-
-def _auto_split(classes):
-    """80/20 per class; a single-image class goes to train and a two-image class keeps one each."""
-    train, test = [], []
-    rng = random.Random(42)
-    for label, group in enumerate(classes):
-        keys = sorted(group)
-        rng.shuffle(keys)
-        count = len(keys)
-        test_count = 0 if count < 2 else min(count - 1, max(1, round(count * 0.2)))
-        test.extend((group[key], label) for key in keys[:test_count])
-        train.extend((group[key], label) for key in keys[test_count:])
-    return train, test
-
-
-def _fingerprint(train, test):
+def _fingerprint(names):
     digest = hashlib.sha256()
-    for split, items in (("train", train), ("validation", test)):
-        for image, label in sorted(items, key=lambda item: (item[1], _image_name(item[0]))):
-            digest.update(f"{split}/{label}/{_image_name(image)}\n".encode("utf-8"))
+    for label, name in sorted(names):
+        digest.update(f"{label}/{name}\n".encode("utf-8"))
     return digest.hexdigest()[:16]
 
 
-def _validate_splits(train, test):
-    total = len(train) + len(test)
-    if total < MIN_TOTAL:
-        raise ValueError(f"数据集至少需要 {MIN_TOTAL} 张不同的有效图片（当前 {total} 张）")
-    counts = [0] * 10
-    for _, label in train + test:
-        counts[label] += 1
-    missing = [str(label) for label, count in enumerate(counts) if count == 0]
-    if missing:
-        raise ValueError("缺少数字 " + "、".join(missing) + " 的样本")
-    train_counts = [0] * 10
-    for _, label in train:
-        train_counts[label] += 1
-    missing_train = [str(label) for label, count in enumerate(train_counts) if count == 0]
-    if missing_train:
-        raise ValueError("训练集缺少数字 " + "、".join(missing_train) + " 的样本")
-    if not test:
-        raise ValueError("测试集不能为空")
+def _pool_metadata(counts, version):
+    total = sum(counts)
+    reasons = (["数据集为空"] if total == 0 else
+               [f"至少需要 {MIN_TOTAL} 张图片（当前 {total} 张）"] if total < MIN_TOTAL else [])
+    return {
+        "datasetVersion": version, "splitMode": POOL, "sampleCount": total,
+        "classCounts": counts, "trainCount": total, "validationCount": 0,
+        "trainable": not reasons, "reasons": reasons, "supportedSplits": [POOL],
+        "validationStrategies": list(VALIDATION_STRATEGIES), "defaultValidationStrategy": HOLDOUT_DEFAULT,
+        "normalization": NORMALIZATION,
+    }
 
 
 def _arrays(split):
@@ -261,25 +210,24 @@ def _write_arrays(root, split, images, labels):
         (folder / _image_name(image)).write_bytes(_png_bytes(image))
 
 
-def _publish(folder, manifest, train, validation):
+def _publish(folder, manifest, arrays):
     if (read_manifest(folder) or {}).get("metadata") == manifest["metadata"] \
-            and all((folder / path).is_file() for path in SPLIT_FILES.values()) \
+            and (folder / POOL_FILE).is_file() \
             and (folder / IMAGES_DIR).is_dir():
         return
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".import-") as temporary:
         staging = Path(temporary) / "dataset"
         staging.mkdir()
-        for split, arrays in (("train", train), ("validation", validation)):
-            _write_arrays(staging / IMAGES_DIR, split, arrays[0], arrays[1])
-            np.savez_compressed(staging / SPLIT_FILES[split], images=arrays[0], labels=arrays[1])
+        _write_arrays(staging / IMAGES_DIR, POOL, *arrays)
+        _write_pack(staging / POOL_FILE, *arrays)
         (staging / "index.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
         try:
             staging.rename(folder)
         except OSError:
             # Concurrent confirmation may already have published this same version.
             if (read_manifest(folder) or {}).get("metadata") != manifest["metadata"] \
-                    or not all((folder / f).is_file() for f in SPLIT_FILES.values()):
+                    or not (folder / POOL_FILE).is_file():
                 raise
 
 
@@ -293,72 +241,92 @@ def import_dataset(file, name, owner_id, validate_only):
     file.seek(0)
     try:
         with zipfile.ZipFile(file) as archive:
-            mode, groups, duplicates = _read_samples(archive)
+            classes, duplicates = _read_samples(archive)
     except (zipfile.BadZipFile, UnicodeError, OSError):
         raise ValueError("无法读取 ZIP，请重新压缩数据集") from None
-    if mode == "split":
-        train, validation, split_mode = _flatten(groups["train"]), _flatten(groups["test"]), "explicit"
-    else:
-        train, validation = _auto_split(groups["all"])
-        split_mode = "auto"
-    _validate_splits(train, validation)
-    previews = []
-    for label in range(10):
-        sample = next((image for image, digit in train + validation if digit == label), None)
-        if sample is None:
-            continue
-        previews.append({"label": label, "pngBase64": base64.b64encode(_png_bytes(sample)).decode("ascii")})
-    version = _fingerprint(train, validation)
-    class_counts = [0] * 10
-    for _, label in train + validation:
-        class_counts[label] += 1
-    summary = {"datasetId": None, "name": name, "datasetVersion": version, "splitMode": split_mode,
-               "classCounts": class_counts, "trainCount": len(train),
-               "validationCount": len(validation), "duplicateCount": duplicates}
+    class_counts = [len(group) for group in classes]
+    total = sum(class_counts)
+    if total < MIN_TOTAL:
+        raise ValueError(f"数据集至少需要 {MIN_TOTAL} 张不同的有效图片（当前 {total} 张）")
+    samples = [(group[key], label) for label, group in enumerate(classes) for key in sorted(group)]
+    previews = [{"label": label, "pngBase64": base64.b64encode(_png_bytes(group[min(group)])).decode("ascii")}
+                for label, group in enumerate(classes) if group]
+    version = _fingerprint((label, _image_name(image)) for image, label in samples)
+    pool = _pool_metadata(class_counts, version)
+    summary = {"datasetId": None, "name": name, "datasetVersion": version, "splitMode": POOL,
+               "classCounts": class_counts, "sampleCount": total, "trainCount": total,
+               "validationCount": 0, "duplicateCount": duplicates}
     if not validate_only:
         path_key = hashlib.sha256(json.dumps([owner_id, name, version]).encode("utf-8")).hexdigest()
         summary["datasetId"] = "custom_" + path_key[:32]
-        train_data, validation_data = _arrays(train), _arrays(validation)
-        pixels = train_data[0].astype(np.float64) / 255
-        metadata = {key: value for key, value in summary.items() if key != "duplicateCount"}
-        metadata.update(source="upload", taskType="digit_classification", inputShape=[1, 28, 28], numClasses=10,
-                        description="网页导入的手写数字图片",
-                        classNames=list(LABELS), supportedSplits=list(SPLIT_FILES),
-                        trainable=True, reasons=[],
-                        normalization={"mean": [float(pixels.mean())], "std": [float(pixels.std())]},
-                        preprocessing={"colorMode": "L", "pixelRange": [0, 1], "foreground": "bright"})
+        metadata = {"datasetId": summary["datasetId"], "name": name, **pool,
+                    "source": "upload", "taskType": "digit_classification", "inputShape": [1, 28, 28],
+                    "numClasses": 10, "description": "网页导入的手写数字图片", "classNames": list(LABELS),
+                    "preprocessing": {"colorMode": "L", "pixelRange": [0, 1], "foreground": "bright"}}
         with _lock:
             _publish(upload_root() / summary["datasetId"],
-                     {"ownerId": owner_id, "metadata": metadata, "updatedAt": _now()},
-                     train_data, validation_data)
+                     {"ownerId": owner_id, "metadata": metadata, "updatedAt": _now()}, _arrays(samples))
     return {**summary, "previews": previews}
+
+
+def _loader(data, images, labels, *, train):
+    images = torch.from_numpy(images).unsqueeze(1).float().div_(255)
+    images.sub_(data["normalize_mean"]).div_(data["normalize_std"])
+    return DataLoader(TensorDataset(images, torch.from_numpy(labels)),
+                      batch_size=data["batch_size" if train else "test_batch_size"], shuffle=train)
+
+
+def _load_arrays(path):
+    with np.load(path, allow_pickle=False) as pack:
+        return pack["images"], pack["labels"]
+
+
+def _load_pool(data):
+    root = Path(data["cache_dir"])
+    with _lock:
+        metadata = ensure_pool(root)["metadata"]
+        if data.get("dataset_version") != metadata["datasetVersion"]:
+            raise ValueError("样本池已变更，请重新提交训练任务")
+        return _load_arrays(root / POOL_FILE)
+
+
+def _pool_loader(data, images, labels, indices, *, train):
+    return _loader(data, images[indices], labels[indices], train=train)
 
 
 def build_uploaded_dataloaders(cfg):
     data = cfg["data"]
     root = Path(data["cache_dir"])
+    strategy = data.get("validation_strategy")
+    # Resume pre-pool jobs with their original files and preprocessing.
+    with _lock:
+        meta = ensure_pool(root)["metadata"]
+        legacy_version = meta.get("legacyDatasetVersion")
+        if strategy is None and legacy_version and data.get("dataset_version") == legacy_version:
+            train, validation = (_load_arrays(root / name) for name in LEGACY_FILES.values())
+            return _loader(data, *train, train=True), _loader(data, *validation, train=False)
+    if strategy == CROSS_VALIDATION:
+        raise ValueError("五折交叉验证须通过在线训练任务运行")
+    images, labels = _load_pool(data)
+    indices = np.random.default_rng(cfg["experiment"].get("seed", 42)).permutation(len(labels))
+    validation_count = round(len(labels) * HOLDOUT_FRACTIONS[strategy or HOLDOUT_DEFAULT])
+    return (_pool_loader(data, images, labels, indices[validation_count:], train=True),
+            _pool_loader(data, images, labels, indices[:validation_count], train=False))
 
-    def load_split(split, batch_size, shuffle=False):
-        with np.load(root / SPLIT_FILES[split], allow_pickle=False) as pack:
-            images = torch.from_numpy(pack["images"]).unsqueeze(1).float().div_(255)
-            labels = torch.from_numpy(pack["labels"])
-        images.sub_(data["normalize_mean"]).div_(data["normalize_std"])
-        return DataLoader(TensorDataset(images, labels), batch_size=batch_size, shuffle=shuffle)
 
-    return (load_split("train", data["batch_size"], shuffle=True),
-            load_split("validation", data["test_batch_size"]))
-
-
-# ---------------------------------------------------------------- image folders
-
-def split_dir(folder, split):
-    return folder / IMAGES_DIR / split
+def cross_validation_loaders(cfg):
+    data = cfg["data"]
+    images, labels = _load_pool(data)
+    indices = np.random.default_rng(cfg["experiment"].get("seed", 42)).permutation(len(labels))
+    folds = np.array_split(indices, 5)
+    loaders = [(_pool_loader(data, images, labels, np.concatenate(folds[:i] + folds[i + 1:]), train=True),
+                _pool_loader(data, images, labels, fold, train=False)) for i, fold in enumerate(folds)]
+    return loaders, _loader(data, images, labels, train=True)
 
 
-def _canonical_split(split):
-    if not isinstance(split, str) or split not in SPLIT_ALIASES:
-        raise ValueError("划分必须是 train 或 test")
-    return SPLIT_ALIASES[split]
+def _check_split(split):
+    if split not in ("train", "test", "validation", POOL):
+        raise ValueError("样本池不区分训练集和测试集")
 
 
 def _dataset_folder(dataset_id):
@@ -370,81 +338,41 @@ def _dataset_folder(dataset_id):
     return folder
 
 
-def ensure_images(folder):
-    """Materialize 0–9 image folders from the npz packs of datasets imported before this layout."""
-    if (folder / IMAGES_DIR).is_dir():
-        return
-    if not all((folder / name).is_file() for name in SPLIT_FILES.values()):
-        raise ValueError("数据集文件不完整，无法读取图片")
-    staging = folder / ".images-staging"
-    shutil.rmtree(staging, ignore_errors=True)
-    for split, filename in SPLIT_FILES.items():
-        with np.load(folder / filename, allow_pickle=False) as pack:
-            _write_arrays(staging, split, pack["images"], pack["labels"])
-    try:
-        staging.rename(folder / IMAGES_DIR)
-    except OSError:
-        if not (folder / IMAGES_DIR).is_dir():
-            raise
-        shutil.rmtree(staging, ignore_errors=True)
+def ensure_pool(folder):
+    """Combine existing images or legacy packs once, preserving the original data."""
+    with _lock:
+        manifest = read_manifest(folder)
+        if manifest is None:
+            raise DatasetNotFound("数据集不存在")
+        metadata = manifest["metadata"]
+        if metadata.get("splitMode") == POOL:
+            return manifest
+        base = folder / IMAGES_DIR
+        target = base / POOL
+        if not target.is_dir():
+            had_images = base.is_dir()
+            base.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=folder, prefix=".pool-") as temporary:
+                staging = Path(temporary)
+                (staging / POOL).mkdir()
+                for split, filename in LEGACY_FILES.items():
+                    if had_images and any((base / legacy).is_dir() for legacy in LEGACY_FILES):
+                        for label in LABELS:
+                            for path in (base / split / label).glob("*.png"):
+                                destination = staging / POOL / label / path.name
+                                destination.parent.mkdir(exist_ok=True)
+                                shutil.copy2(path, destination)
+                    elif (folder / filename).is_file():
+                        _write_arrays(staging, POOL, *_load_arrays(folder / filename))
+                (staging / POOL).rename(target)
+        if all((folder / filename).is_file() for filename in LEGACY_FILES.values()):
+            metadata["legacyDatasetVersion"] = metadata.get("datasetVersion")
+        return _rebuild_pool(folder, manifest)
 
 
-def _split_paths(folder, split):
-    base = split_dir(folder, split)
+def _pool_paths(folder):
+    base = folder / IMAGES_DIR / POOL
     return {label: sorted((base / str(label)).glob("*.png")) for label in range(10)}
-
-
-def _split_counts(folder):
-    return {split: [len(paths) for _, paths in sorted(_split_paths(folder, split).items())]
-            for split in SPLITS}
-
-
-def dataset_state(counts):
-    """Training needs 20 images overall, every digit present, ten classes in train and a non-empty test."""
-    train, validation = counts["train"], counts["validation"]
-    total = sum(train) + sum(validation)
-    if total == 0:
-        return {"total": 0, "trainable": False, "reasons": ["数据集为空"]}
-    per_class = [train[index] + validation[index] for index in range(10)]
-    reasons = []
-    if total < MIN_TOTAL:
-        reasons.append(f"至少需要 {MIN_TOTAL} 张图片（当前 {total} 张）")
-    missing = [str(index) for index, count in enumerate(per_class) if count == 0]
-    if missing:
-        reasons.append("缺少数字 " + "、".join(missing))
-    missing_train = [str(index) for index, count in enumerate(train) if count == 0]
-    if missing_train:
-        reasons.append("训练集缺少数字 " + "、".join(missing_train))
-    if sum(validation) == 0:
-        reasons.append("测试集为空")
-    return {"total": total, "trainable": not reasons, "reasons": reasons}
-
-
-def _read_split_arrays(folder, split, require_all_classes=False):
-    paths = _split_paths(folder, split)
-    images, labels = [], []
-    for label, files in paths.items():
-        if not files and require_all_classes:
-            raise ValueError(f"类别 {label} 在训练集中至少需要 1 张图片")
-        for path in files:
-            with Image.open(path) as image:
-                if image.format != "PNG" or image.size != (28, 28) or image.mode != "L":
-                    raise ValueError(f"{path.name} 不是 28×28 灰度 PNG")
-                array = np.asarray(image, dtype=np.uint8).copy()
-            images.append(array)
-            labels.append(label)
-    if not images:
-        raise ValueError("该划分中没有图片")
-    return np.stack(images), np.asarray(labels, dtype=np.int64)
-
-
-def _version(folder):
-    digest = hashlib.sha256()
-    for split in SPLITS:
-        for label, files in sorted(_split_paths(folder, split).items()):
-            for path in files:
-                digest.update(f"{split}/{label}/{path.name}\n".encode("utf-8"))
-    return digest.hexdigest()[:16]
 
 
 def _write_pack(path, images, labels):
@@ -460,58 +388,34 @@ def _write_index(folder, manifest):
     os.replace(temporary, folder / "index.json")
 
 
-def rebuild(folder):
-    """Regenerate npz packs, counters, normalization and version; drop stale packs while not trainable."""
-    with _lock:
-        manifest = read_manifest(folder)
-        if manifest is None:
-            raise DatasetNotFound("数据集不存在")
-        counts = _split_counts(folder)
-        state = dataset_state(counts)
-        metadata = manifest["metadata"]
-        metadata.update(
-            datasetVersion=_version(folder),
-            trainCount=sum(counts["train"]),
-            validationCount=sum(counts["validation"]),
-            classCounts=[counts["train"][index] + counts["validation"][index] for index in range(10)],
-            trainable=state["trainable"],
-            reasons=state["reasons"],
-        )
-        if state["trainable"]:
-            train_images, train_labels = _read_split_arrays(folder, "train", require_all_classes=True)
-            validation_images, validation_labels = _read_split_arrays(folder, "validation")
-            pixels = train_images.astype(np.float64) / 255
-            metadata["normalization"] = {"mean": [float(pixels.mean())], "std": [float(pixels.std())]}
-            _write_pack(folder / SPLIT_FILES["train"], train_images, train_labels)
-            _write_pack(folder / SPLIT_FILES["validation"], validation_images, validation_labels)
-        else:
-            for filename in SPLIT_FILES.values():
-                target = folder / filename
-                if target.exists():
-                    target.unlink()
-        manifest["updatedAt"] = _now()
-        _write_index(folder, manifest)
-        return manifest
+def _rebuild_pool(folder, manifest):
+    paths = _pool_paths(folder)
+    counts = [len(files) for files in paths.values()]
+    version = _fingerprint((label, path.name) for label, files in paths.items() for path in files)
+    metadata = manifest["metadata"]
+    metadata.update(_pool_metadata(counts, version))
+    if metadata["trainable"]:
+        samples = []
+        for label, files in paths.items():
+            for path in files:
+                with Image.open(path) as image:
+                    samples.append((dataset_pixels(image), label))
+        _write_pack(folder / POOL_FILE, *_arrays(samples))
+    else:
+        (folder / POOL_FILE).unlink(missing_ok=True)
+    manifest["updatedAt"] = _now()
+    _write_index(folder, manifest)
+    return manifest
 
 
-def _summary(folder):
-    manifest = read_manifest(folder)
-    counts = _split_counts(folder)
+def _summary(folder, manifest):
     metadata = manifest["metadata"]
     return {
-        "datasetId": folder.name,
-        "name": metadata.get("name") or folder.name,
-        "ownerId": manifest["ownerId"],
-        "datasetVersion": metadata.get("datasetVersion"),
-        "splitMode": metadata.get("splitMode", "unset"),
-        "trainCount": sum(counts["train"]),
-        "validationCount": sum(counts["validation"]),
-        "trainClassCounts": counts["train"],
-        "validationClassCounts": counts["validation"],
-        "imageCount": sum(counts["train"]) + sum(counts["validation"]),
-        "trainable": bool(metadata.get("trainable", False)),
-        "reasons": list(metadata.get("reasons") or []),
-        "updatedAt": manifest.get("updatedAt"),
+        "datasetId": folder.name, "name": metadata.get("name") or folder.name, "ownerId": manifest["ownerId"],
+        "datasetVersion": metadata["datasetVersion"], "splitMode": POOL, "classCounts": metadata["classCounts"],
+        "trainCount": metadata["sampleCount"], "validationCount": 0, "trainClassCounts": metadata["classCounts"],
+        "validationClassCounts": [0] * 10, "imageCount": metadata["sampleCount"], "sampleCount": metadata["sampleCount"],
+        "trainable": metadata["trainable"], "reasons": metadata["reasons"], "updatedAt": manifest.get("updatedAt"),
     }
 
 
@@ -524,8 +428,7 @@ def list_datasets():
         for folder in sorted(root.glob("custom_*")):
             if not folder.is_dir() or not DATASET_ID.fullmatch(folder.name) or read_manifest(folder) is None:
                 continue
-            ensure_images(folder)
-            summaries.append(_summary(folder))
+            summaries.append(_summary(folder, ensure_pool(folder)))
         summaries.sort(key=lambda item: item.get("updatedAt") or "", reverse=True)
         return summaries
 
@@ -544,31 +447,27 @@ def create_dataset(name, owner_id):
                 raise ValueError("已存在同名数据集，请换一个名称")
         dataset_id = "custom_" + secrets.token_hex(16)
         metadata = {
-            "datasetId": dataset_id, "name": name, "datasetVersion": "empty", "splitMode": "unset",
-            "classCounts": [0] * 10, "trainCount": 0, "validationCount": 0,
-            "trainable": False, "reasons": ["数据集为空"],
+            "datasetId": dataset_id, "name": name, **_pool_metadata([0] * 10, "empty"),
             "source": "upload", "taskType": "digit_classification", "inputShape": [1, 28, 28],
-            "numClasses": 10, "classNames": list(LABELS), "supportedSplits": list(SPLIT_FILES),
+            "numClasses": 10, "classNames": list(LABELS),
             "description": "管理员创建的自定义手写数字数据集",
-            "normalization": {"mean": [0.1307], "std": [0.3081]},
             "preprocessing": {"colorMode": "L", "pixelRange": [0, 1], "foreground": "bright"},
         }
         staging = root / (".create-" + dataset_id)
         shutil.rmtree(staging, ignore_errors=True)
-        for split in SPLITS:
-            for label in range(10):
-                (staging / IMAGES_DIR / split / str(label)).mkdir(parents=True)
-        (staging / "index.json").write_text(json.dumps(
-            {"ownerId": owner_id, "metadata": metadata, "updatedAt": _now()}, ensure_ascii=False), encoding="utf-8")
-        staging.rename(root / dataset_id)
-        return _summary(root / dataset_id)
+        (staging / IMAGES_DIR / POOL).mkdir(parents=True)
+        manifest = {"ownerId": owner_id, "metadata": metadata, "updatedAt": _now()}
+        _write_index(staging, manifest)
+        folder = root / dataset_id
+        staging.rename(folder)
+        return _summary(folder, manifest)
 
 
 def image_page(dataset_id, split, page, size, label="all"):
     with _lock:
         folder = _dataset_folder(dataset_id)
-        ensure_images(folder)
-        canonical = _canonical_split(split)
+        _check_split(split)
+        ensure_pool(folder)
         if type(page) is not int or page < 1:
             raise ValueError("page 必须为 ≥ 1 的整数")
         if type(size) is not int or not 1 <= size <= MAX_PAGE_SIZE:
@@ -581,7 +480,7 @@ def image_page(dataset_id, split, page, size, label="all"):
                 raise ValueError("label 必须是 0–9 或 all") from None
             if not 0 <= label_filter <= 9:
                 raise ValueError("label 必须是 0–9 或 all")
-        paths = _split_paths(folder, canonical)
+        paths = _pool_paths(folder)
         selection = [(digit, path) for digit in (range(10) if label_filter is None else (label_filter,))
                      for path in paths[digit]]
         start = (page - 1) * size
@@ -593,7 +492,7 @@ def image_page(dataset_id, split, page, size, label="all"):
         } for digit, path in selection[start:start + size]]
         return {
             "datasetId": folder.name,
-            "split": split,
+            "split": "train",
             "page": page,
             "size": size,
             "total": len(selection),
@@ -624,19 +523,15 @@ def _read_upload(upload):
 def add_images(dataset_id, split, label, uploads):
     with _lock:
         folder = _dataset_folder(dataset_id)
-        ensure_images(folder)
-        canonical = _canonical_split(split)
+        _check_split(split)
+        manifest = ensure_pool(folder)
         if type(label) is not int or not 0 <= label <= 9:
             raise ValueError("label 必须是 0–9 的整数")
         if not uploads:
             raise ValueError("请至少选择一张图片")
         if len(uploads) > MAX_BATCH:
             raise ValueError(f"一次最多添加 {MAX_BATCH} 张图片")
-        owners = {}
-        for current in SPLITS:
-            for digit, files in _split_paths(folder, current).items():
-                for path in files:
-                    owners[path.name] = digit
+        owners = {path.name: digit for digit, files in _pool_paths(folder).items() for path in files}
         prepared, seen, duplicates = [], set(), 0
         for upload in uploads:
             pixels = _read_upload(upload)
@@ -651,27 +546,29 @@ def add_images(dataset_id, split, label, uploads):
         if len(owners) + len(prepared) > MAX_ITEMS:
             raise DatasetLimitError(f"单个数据集最多 {MAX_ITEMS} 张图片")
         for name, pixels in prepared:
-            target = split_dir(folder, canonical) / str(label)
+            target = folder / IMAGES_DIR / POOL / str(label)
             target.mkdir(parents=True, exist_ok=True)
             (target / name).write_bytes(_png_bytes(pixels))
-        manifest = rebuild(folder) if prepared else read_manifest(folder)
+        if prepared:
+            manifest["metadata"].pop("legacyDatasetVersion", None)
+            _rebuild_pool(folder, manifest)
         metadata = manifest["metadata"]
         return {"added": len(prepared), "duplicates": duplicates,
-                "trainCount": metadata["trainCount"], "validationCount": metadata["validationCount"],
+                "sampleCount": metadata["sampleCount"], "trainCount": metadata["sampleCount"], "validationCount": 0,
                 "trainable": metadata.get("trainable", False), "reasons": metadata.get("reasons") or []}
 
 
 def delete_images(dataset_id, split, names):
     with _lock:
         folder = _dataset_folder(dataset_id)
-        ensure_images(folder)
-        canonical = _canonical_split(split)
+        _check_split(split)
+        manifest = ensure_pool(folder)
         if not isinstance(names, (list, tuple)) or not names:
             raise ValueError("请选择要删除的图片")
         if len(names) > MAX_BATCH:
             raise ValueError(f"一次最多删除 {MAX_BATCH} 张图片")
         known = {path.name: (digit, path)
-                 for digit, files in _split_paths(folder, canonical).items() for path in files}
+                 for digit, files in _pool_paths(folder).items() for path in files}
         targets = {}
         for name in names:
             if not isinstance(name, str) or not IMAGE_NAME.fullmatch(name):
@@ -681,8 +578,9 @@ def delete_images(dataset_id, split, names):
             targets[name] = known[name]
         for _, path in targets.values():
             path.unlink()
-        manifest = rebuild(folder)
+        manifest["metadata"].pop("legacyDatasetVersion", None)
+        _rebuild_pool(folder, manifest)
         metadata = manifest["metadata"]
         return {"deleted": len(targets),
-                "trainCount": metadata["trainCount"], "validationCount": metadata["validationCount"],
+                "sampleCount": metadata["sampleCount"], "trainCount": metadata["sampleCount"], "validationCount": 0,
                 "trainable": metadata.get("trainable", False), "reasons": metadata.get("reasons") or []}

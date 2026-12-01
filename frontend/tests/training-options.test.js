@@ -27,3 +27,13 @@ test('validation follows server ranges and rejects malformed values', () => {
   assert.ok(validateTrainingParams({ ...params, experimentName: '../bad' }, options).experimentName)
   assert.ok(validateTrainingParams(params, null).datasetId)
 })
+
+test('uploaded datasets require one of the supported validation strategies', () => {
+  const uploaded = { ...options, datasets: [{ ...options.datasets[0], source: 'upload' }] }
+  for (const validationStrategy of ['holdout_80_20', 'holdout_70_30', 'cross_validation_5']) {
+    assert.deepEqual(validateTrainingParams({ ...params, validationStrategy }, uploaded), {})
+  }
+  assert.ok(validateTrainingParams(params, uploaded).validationStrategy)
+  assert.ok(validateTrainingParams({ ...params, validationStrategy: 'arbitrary' }, uploaded).validationStrategy)
+  assert.deepEqual(validateTrainingParams(params, options), {})
+})

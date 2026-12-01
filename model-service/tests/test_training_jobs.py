@@ -84,6 +84,43 @@ class TrainingJobTests(unittest.TestCase):
             self.assertEqual(bad.status_code, 400, bad.text)
             self.assertEqual(client.get('/training/jobs/missing').status_code, 400)
 
+    def test_custom_five_fold_training_publishes_refit_and_aggregate_metrics(self):
+        import io
+        import torch
+        from api.training_jobs import run_training
+        from api.experiments import ExperimentRepository
+        from mnist_lenet.uploaded_datasets import import_dataset
+        from tests.test_uploaded_datasets import layout_zip
+
+        torch.set_num_threads(2)
+        with patch.dict('os.environ', {'HDR_DATASETS_ROOT': str(self.root / 'uploads')}):
+            dataset = import_dataset(io.BytesIO(layout_zip(train_counts=[6, 5])), 'five-fold', 7, False)
+            manager = self.manager(run_training)
+            job = manager.create({**self.params, 'datasetId': dataset['datasetId'], 'epochs': 1, 'batchSize': 16,
+                                  'validationStrategy': 'cross_validation_5'}, 7, 'fixture')
+            manager.future.result(timeout=60)
+            done = manager.get(job['id'])
+            self.assertEqual(done['status'], 'SUCCEEDED', done.get('error'))
+            directory = self.root / job['id']
+            self.assertEqual(len(list((directory / 'folds').glob('*/history.json'))), 5)
+            self.assertEqual(list((directory / 'folds').rglob('*.pth')), [])
+            self.assertTrue((directory / 'final_model.pth').is_file())
+            self.assertEqual(len(done['metrics']), 1)
+            self.assertEqual(done['progress'], 100)
+            self.assertTrue(any('全量训练' in log for log in done['logs']))
+            fold_correct = sum(round(json.loads(path.read_text(encoding='utf-8'))['test_acc'][0] * size / 100)
+                               for path, size in zip(sorted((directory / 'folds').glob('*/history.json')), (3, 2, 2, 2, 2)))
+            self.assertAlmostEqual(done['metrics'][0]['testAccuracy'], fold_correct * 100 / 11)
+            repo = ExperimentRepository(ROOT / 'runs', online_root=self.root)
+            model = next(model for model in repo.models() if model['experimentId'] == job['id'])
+            self.assertEqual(model['defaultWeight'], 'final_model.pth')
+            weights = repo.model_weights(model['id'])
+            self.assertEqual(weights['relative'], 'final_model.pth')
+            from api.main import selected_predictor
+            with patch('api.main.experiments', repo), torch.inference_mode():
+                predictor = selected_predictor(None, model['id'])
+                self.assertEqual(tuple(predictor.model(torch.zeros(1, 1, 28, 28)).shape), (1, 10))
+
     def test_real_training_saves_weights_history_and_becomes_a_model(self):
         import pyarrow.parquet as pq
         import torch

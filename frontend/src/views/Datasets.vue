@@ -8,7 +8,7 @@ import RemoteState from '../components/RemoteState.vue'
 import SourceMark from '../components/SourceMark.vue'
 import TrainingDatasetImport from '../components/TrainingDatasetImport.vue'
 import { formatBeijingTime } from '../utils/time.js'
-import { datasetStatusText } from '../utils/dataset-admin.js'
+import { datasetSampleCount, datasetStatusText } from '../utils/dataset-admin.js'
 
 const router = useRouter()
 const number = new Intl.NumberFormat('zh-CN')
@@ -19,10 +19,6 @@ const creating = ref(false)
 const importOpen = ref(false)
 
 const rows = computed(() => datasets.value || [])
-
-function splitCount(dataset, key) {
-  return number.format(key === 'train' ? dataset.trainCount || 0 : dataset.validationCount || 0)
-}
 
 async function afterImport(datasetId) {
   await reload()
@@ -85,8 +81,6 @@ async function createDataset() {
             <thead>
               <tr>
                 <th>数据集名称</th>
-                <th class="is-number">训练集</th>
-                <th class="is-number">测试集</th>
                 <th class="is-number">图片总数</th>
                 <th>训练状态</th>
                 <th>更新时间</th>
@@ -99,9 +93,7 @@ async function createDataset() {
                   <span class="dataset-name">{{ row.name }}</span>
                   <span class="dataset-id mono">{{ row.datasetId }}</span>
                 </td>
-                <td class="mono is-number">{{ splitCount(row, 'train') }}</td>
-                <td class="mono is-number">{{ splitCount(row, 'test') }}</td>
-                <td class="mono is-number">{{ number.format(row.imageCount || 0) }}</td>
+                <td class="mono is-number">{{ number.format(datasetSampleCount(row)) }}</td>
                 <td>
                   <span
                     class="status"
@@ -118,15 +110,14 @@ async function createDataset() {
           </table>
         </div>
         <div class="panel-foot">
-          <span>满足 20 张、0–9 齐全、训练集覆盖十类且测试集非空后，才可在训练与微调中选用。</span>
-          <span class="mono">storage · images/&lt;split&gt;/&lt;0–9&gt;</span>
+          <span>达到 11 张有效且不重复的图片后，即可在训练与微调中选用。</span>
         </div>
       </section>
     </RemoteState>
 
     <el-dialog v-model="createOpen" title="新建自定义数据集" width="min(460px, 92vw)" append-to-body>
       <p class="muted create-note">
-        创建后数据集为空，进入详情逐张或批量添加 28×28 灰度 PNG；至少 20 张、覆盖 0–9 后才能用于训练。
+        创建后请进入详情添加 28×28 灰度 PNG。达到 11 张有效且不重复的图片后即可用于训练。
       </p>
       <el-form label-position="top" @submit.prevent="createDataset">
         <el-form-item label="数据集名称">

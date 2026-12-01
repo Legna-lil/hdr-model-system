@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { api, cancelTrainingJob, createTrainingSnapshot, getTrainingJobs, pauseTrainingJob, resumeTrainingJob } from '../api'
+import { validationStrategies } from '../utils/training-options'
 import { useRemote } from '../composables/useRemote'
 import RemoteState from '../components/RemoteState.vue'
 import Stamp from '../components/Stamp.vue'
@@ -88,7 +89,9 @@ const stampState = computed(() => {
 const isActive = computed(() => isJob.value && activeStatuses.includes(detail.value?.status))
 const isPaused = computed(() => isJob.value && detail.value?.status === 'PAUSED')
 const canOperate = computed(() => isJob.value && (isActive.value || isPaused.value))
-const canSnapshot = computed(() => isJob.value && ['RUNNING', 'PAUSING', 'PAUSED'].includes(detail.value?.status))
+const validationStrategy = computed(() => detail.value?.parameters?.validationStrategy || detail.value?.config?.data?.validation_strategy)
+const isCrossValidation = computed(() => validationStrategy.value === 'cross_validation_5')
+const canSnapshot = computed(() => isJob.value && !isCrossValidation.value && ['RUNNING', 'PAUSING', 'PAUSED'].includes(detail.value?.status))
 
 const totalEpochs = computed(() => {
   if (!detail.value) return 0
@@ -130,7 +133,10 @@ const cpuText = computed(() => percent(resources.value?.cpuUsage))
 const metrics = computed(() => detail.value?.metrics || [])
 const datasetId = computed(() => detail.value?.parameters?.datasetId || detail.value?.datasetId ||
   detail.value?.parameters?.dataset || detail.value?.dataset)
-const evaluationSplit = computed(() => datasetId.value?.startsWith('custom_') ? 'Validation' : 'Test')
+const evaluationSplit = computed(() => {
+  if (isCrossValidation.value) return 'CV Validation'
+  return datasetId.value?.startsWith('custom_') ? 'Validation' : 'Test'
+})
 const labels = computed(() => metrics.value.map(row => String(row.epoch)))
 const losses = computed(() => [
   { name: 'Train Loss', data: metrics.value.map(row => row.trainLoss) },
@@ -367,9 +373,11 @@ onBeforeUnmount(() => {
             <div class="record-tools">
               <Stamp :state="stampState" :text="statusText" />
               <template v-if="isJob">
-                <el-button v-if="detail.status === 'RUNNING'" size="small" :loading="pausing" @click="pause">暂停训练</el-button>
-                <el-button v-else-if="detail.status === 'PAUSING'" size="small" disabled>暂停中…</el-button>
-                <el-button v-else-if="detail.status === 'PAUSED'" size="small" type="primary" :loading="resuming" @click="resume">恢复训练</el-button>
+                <template v-if="!isCrossValidation">
+                  <el-button v-if="detail.status === 'RUNNING'" size="small" :loading="pausing" @click="pause">暂停训练</el-button>
+                  <el-button v-else-if="detail.status === 'PAUSING'" size="small" disabled>暂停中…</el-button>
+                  <el-button v-else-if="detail.status === 'PAUSED'" size="small" type="primary" :loading="resuming" @click="resume">恢复训练</el-button>
+                </template>
                 <el-button v-if="canSnapshot && detail.epochCount" size="small" @click="openSnapshot">存权重</el-button>
                 <el-button v-if="canOperate" size="small" :loading="cancelling" @click="cancel">取消训练</el-button>
               </template>
@@ -385,6 +393,10 @@ onBeforeUnmount(() => {
                   <span class="muted"> · </span>
                   {{ detail.parameters?.modelType || detail.parameters?.model || detail.model || '未记录' }}
                 </dd>
+              </div>
+              <div v-if="validationStrategies[validationStrategy]">
+                <dt>验证策略</dt>
+                <dd>{{ validationStrategies[validationStrategy] }}</dd>
               </div>
               <div>
                 <dt>已记录 / 配置 Epoch</dt>

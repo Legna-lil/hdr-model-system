@@ -29,7 +29,7 @@ def dataset_entry(dataset_id: str, owner_id=None):
     if not uploaded_datasets.DATASET_ID.fullmatch(dataset_id):
         raise ValueError(f"未注册的数据集: {dataset_id}")
     folder = uploaded_datasets.upload_root() / dataset_id
-    manifest = uploaded_datasets.read_manifest(folder)
+    manifest = uploaded_datasets.ensure_pool(folder)
     # Custom datasets are maintained by administrators and shared with every signed-in account.
     if not manifest:
         raise ValueError("数据集不存在")
@@ -41,7 +41,7 @@ def dataset_entry(dataset_id: str, owner_id=None):
                          "normalize_mean": metadata["normalization"]["mean"][0],
                          "normalize_std": metadata["normalization"]["std"][0],
                          "dataset_version": metadata["datasetVersion"]},
-        "split_files": uploaded_datasets.SPLIT_FILES,
+        "split_files": {uploaded_datasets.POOL: uploaded_datasets.POOL_FILE},
     }
 
 

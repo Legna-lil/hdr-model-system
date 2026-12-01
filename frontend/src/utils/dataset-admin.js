@@ -8,10 +8,10 @@ export function clampPage(page, total, size) {
   return Math.min(Math.max(1, Number(page) || 1), last)
 }
 
-export function splitModeText(mode) {
-  if (mode === 'explicit') return '显式 train/test'
-  if (mode === 'auto') return '自动 8/2'
-  return '未划分'
+export function datasetSampleCount(dataset) {
+  return dataset.sampleCount ?? dataset.imageCount ??
+    dataset.classCounts?.reduce((total, count) => total + count, 0) ??
+    ((dataset.trainCount ?? 0) + (dataset.validationCount ?? 0))
 }
 
 export function datasetStatusText(dataset) {
