@@ -12,9 +12,23 @@ import { formatBeijingTime } from '../utils/time.js'
 
 const { data, loading, error, reload } = useRemote(api.models)
 const detail = ref(null)
+const keyword = ref('')
+const activity = ref('')
 const isAdmin = computed(() => auth.user.value?.role === 'ADMIN')
 const deleting = ref(false)
 const removable = model => /^model-train_[0-9a-f]{32}$/.test(model.id) || model.snapshot === true
+const filtered = computed(() => {
+  const text = keyword.value.trim().toLowerCase()
+  return (data.value || []).filter(model => {
+    if (activity.value === 'active' && !model.active) return false
+    if (activity.value === 'inactive' && model.active) return false
+    if (!text) return true
+    return [model.name, model.id, model.architecture, model.experimentId, model.datasetId]
+      .some(value => String(value || '').toLowerCase().includes(text))
+  })
+})
+const hasFilters = computed(() => Boolean(keyword.value.trim() || activity.value))
+function clearFilters() { keyword.value = ''; activity.value = '' }
 
 async function removeModel(model) {
   const token = auth.getToken()
@@ -51,13 +65,22 @@ const roles = {
 
 <template>
   <div class="page-body">
+    <div class="page-toolbar">
+      <span class="toolbar-note">按名称、标识、架构或实验筛选；筛选只作用于当前列表。</span>
+      <el-input v-model="keyword" clearable placeholder="搜索模型" aria-label="搜索模型" style="width: 220px" />
+      <el-select v-model="activity" clearable placeholder="全部推理状态" aria-label="按推理状态筛选" style="width: 150px">
+        <el-option label="正在用于推理" value="active" />
+        <el-option label="未用于推理" value="inactive" />
+      </el-select>
+      <el-button v-if="hasFilters" link @click="clearFilters">清除筛选</el-button>
+    </div>
     <RemoteState :loading="loading" :error="error" :empty="data?.length === 0" empty-title="还没有登记模型" @retry="reload">
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">模型列表</h2>
           <span class="panel-meta">
             <SourceMark kind="real" text="真实模型 · 当前账号" />
-            <span>{{ data?.length || 0 }} 个模型 · 当前推理使用「在用」权重</span>
+            <span>{{ filtered.length }} / {{ data?.length || 0 }} 个模型 · 当前推理使用「在用」权重</span>
           </span>
         </div>
         <div class="table-frame">
@@ -73,7 +96,7 @@ const roles = {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="model in data" :key="model.id">
+              <tr v-for="model in filtered" :key="model.id">
                 <td class="is-key">
                   <b>{{ model.name || model.id }}</b>
                   <span v-if="model.snapshot" class="snapshot-tag">快照</span>
@@ -94,6 +117,9 @@ const roles = {
                   <el-button link @click="detail = model">详情</el-button>
                   <el-button v-if="isAdmin && removable(model)" link type="danger" :disabled="deleting" @click="removeModel(model)">删除</el-button>
                 </td>
+              </tr>
+              <tr v-if="!filtered.length">
+                <td colspan="6" class="muted" style="padding: 28px 14px; text-align: center">没有匹配的模型，请调整筛选条件。</td>
               </tr>
             </tbody>
           </table>

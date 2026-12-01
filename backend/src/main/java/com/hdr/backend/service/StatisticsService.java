@@ -11,7 +11,7 @@ import java.util.*;
 public class StatisticsService {
     public record Summary(List<String> dates, List<Long> recognitionTrend, List<Long> digitDistribution,
                           List<String> modelNames, List<Long> modelUsage, long successCount, long failureCount,
-                          long verifiedCorrect, long verifiedIncorrect, long unverified,
+                          long verifiedCorrect, long verifiedIncorrect, long unverified, long lowConfidenceCount,
                           List<Long> verifiedCorrectTrend, List<Long> verifiedIncorrectTrend) {}
     private final JdbcTemplate jdbc;
     public StatisticsService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
@@ -50,6 +50,9 @@ public class StatisticsService {
         long verifiedCorrect=corrects==null?0:corrects;
         long verifiedIncorrect=wrongs==null?0:wrongs;
         long unverified=Math.max(0,total-verifiedCorrect-verifiedIncorrect);
+        Long lowConfidence=jdbc.queryForObject(
+            "SELECT count(*) FROM recognition_record r"+where+"AND r.success=1 AND r.confidence<0.4",
+            Long.class,params);
         var correctDays=new LinkedHashMap<String,Long>(); var wrongDays=new LinkedHashMap<String,Long>();
         for (String day : days.keySet()) { correctDays.put(day,0L); wrongDays.put(day,0L); }
         jdbc.query("SELECT date(r.created_at,'+8 hours') AS day, "
@@ -65,7 +68,7 @@ public class StatisticsService {
             },params);
 
         return new Summary(new ArrayList<>(days.keySet()),new ArrayList<>(days.values()),digits,names,usage,success,total-success,
-            verifiedCorrect,verifiedIncorrect,unverified,
+            verifiedCorrect,verifiedIncorrect,unverified,lowConfidence==null?0:lowConfidence,
             new ArrayList<>(correctDays.values()),new ArrayList<>(wrongDays.values()));
     }
 }

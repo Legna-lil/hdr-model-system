@@ -6,12 +6,14 @@ import com.hdr.backend.dto.AuthData.RegisterRequest;
 import com.hdr.backend.dto.AuthData.AuthUserInfo;
 import com.hdr.backend.dto.AuthData.ChangePasswordRequest;
 import com.hdr.backend.dto.AuthData.DeactivateRequest;
+import com.hdr.backend.dto.AuthData.UpdateProfileRequest;
 import com.hdr.backend.service.AuthService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 
 @RestController
@@ -43,6 +45,11 @@ public class AuthController {
     public ApiResponse<?> password(@RequestAttribute("authUser") AuthUserInfo user, @RequestBody ChangePasswordRequest request) {
         auth.changePassword(user.id(), request);
         return new ApiResponse<>(200, "密码修改成功，请重新登录", false, null);
+    }
+
+    @PutMapping("/profile")
+    public ApiResponse<?> profile(@RequestAttribute("authUser") AuthUserInfo user, @RequestBody UpdateProfileRequest request) {
+        return new ApiResponse<>(200, "个人资料已更新", false, auth.updateProfile(user.id(), request));
     }
 
     @PostMapping("/deactivate")

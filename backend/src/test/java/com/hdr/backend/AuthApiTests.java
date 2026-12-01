@@ -47,6 +47,37 @@ class AuthApiTests {
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    private HttpResponse<String> putProfile(String token, String body) throws Exception {
+        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/profile"))
+                .header("Content-Type", "application/json").header("Authorization", "Bearer " + token)
+                .PUT(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test void emptyDatabaseGetsDefaultAdministrator() throws Exception {
+        Integer admins = jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE role='ADMIN' AND deleted=0", Integer.class);
+        assertThat(admins).isGreaterThanOrEqualTo(1);
+        String hash = jdbc.queryForObject("SELECT password_hash FROM sys_user WHERE username='admin' AND deleted=0", String.class);
+        assertThat(hash).startsWith("$2");
+        var login = post("/api/auth/login", "{\"username\":\"admin\",\"password\":\"admin123\"}");
+        assertThat(login.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.read(login.body(), "$.data.user.role").toString()).isEqualTo("ADMIN");
+    }
+
+    @Test void profileNicknameCanBeViewedAndChanged() throws Exception {
+        String username = "nick_" + System.nanoTime();
+        post("/api/auth/register", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}");
+        String token = JsonPath.read(post("/api/auth/login", "{\"username\":\"" + username + "\",\"password\":\"abc123\"}").body(), "$.data.token");
+        assertThat(authorizedGet("/api/auth/me", token).body()).contains("\"nickname\":null");
+        var changed = putProfile(token, "{\"nickname\":\"新昵称\"}");
+        assertThat(changed.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.read(changed.body(), "$.data.nickname").toString()).isEqualTo("新昵称");
+        assertThat(authorizedGet("/api/auth/me", token).body()).contains("新昵称");
+        assertThat(putProfile(token, "{\"nickname\":\"" + "昵".repeat(33) + "\"}").statusCode()).isEqualTo(400);
+        assertThat(putProfile(token, "{\"nickname\":\"   \"}").statusCode()).isEqualTo(200);
+        assertThat(authorizedGet("/api/auth/me", token).body()).contains("\"nickname\":null");
+        assertThat(putProfile("invalid", "{\"nickname\":\"x\"}").statusCode()).isEqualTo(401);
+    }
+
     @Test void changesOwnPasswordPreservesRoleAndInvalidatesOldSessions() throws Exception {
         String username = "profile_" + System.nanoTime();
         String register = "{\"username\":\"" + username + "\",\"password\":\"abc123\"}";

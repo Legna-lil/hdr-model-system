@@ -9,6 +9,7 @@ import com.hdr.backend.dto.AuthData.LoginRequest;
 import com.hdr.backend.dto.AuthData.RegisterRequest;
 import com.hdr.backend.dto.AuthData.ChangePasswordRequest;
 import com.hdr.backend.dto.AuthData.DeactivateRequest;
+import com.hdr.backend.dto.AuthData.UpdateProfileRequest;
 import com.hdr.backend.dto.User;
 import com.hdr.backend.repository.UserRepository;
 import com.hdr.backend.repository.UserRepository.UserAuth;
@@ -96,6 +97,19 @@ public class AuthService {
                 .sign(algorithm);
         AuthUserInfo info = new AuthUserInfo(user.id(), user.username(), user.nickname(), user.role());
         return new AuthResponse(token, "Bearer", info);
+    }
+
+    public AuthUserInfo updateProfile(long userId, UpdateProfileRequest request) {
+        String nickname = request == null || request.nickname() == null ? null : request.nickname().trim();
+        if (nickname != null && nickname.isEmpty()) nickname = null;
+        if (nickname != null && nickname.length() > 32)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "昵称不能超过 32 个字符");
+        if (!users.updateNickname(userId, nickname))
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号已失效，请重新登录");
+        UserAuth user = users.findByIdForAuth(userId);
+        if (user == null || user.deleted() != 0 || user.status() != 1)
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号已失效，请重新登录");
+        return new AuthUserInfo(user.id(), user.username(), user.nickname(), user.role());
     }
 
     public AuthUserInfo authenticate(String authorization) {

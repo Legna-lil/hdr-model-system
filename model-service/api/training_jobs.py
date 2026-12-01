@@ -24,6 +24,18 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def seconds_since(timestamp):
+    if not timestamp:
+        return 0.0
+    try:
+        started = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        return 0.0
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return max(0.0, (datetime.now(timezone.utc) - started).total_seconds())
+
+
 class TrainingControl:
     """What a runner receives as its third argument.
 
@@ -227,7 +239,7 @@ class JobManager:
                                  if base_model else None),
                    'config': cfg, 'datasetName': dataset_info(training_parameters['datasetId'], owner_id=owner_id)['name'],
                    'metrics': [], 'progress': 0, 'epochCount': 0, 'bestAccuracy': None, 'bestEpoch': None,
-                   'error': None, 'logs': ['任务已接收，等待本机训练线程执行']}
+                   'etaSeconds': None, 'error': None, 'logs': ['任务已接收，等待本机训练线程执行']}
             self.save(job)
             self.stop.clear()
             self.pause_event.clear()
@@ -243,11 +255,15 @@ class JobManager:
             with self.lock:
                 job = self.get(identifier)
                 log = f"Epoch {rows[-1]['epoch']}/{job['parameters']['epochs']}: train_loss={rows[-1]['trainLoss']:.6f}, test_loss={rows[-1]['testLoss']:.6f}, test_acc={rows[-1]['testAccuracy']:.2f}%"
-                self.update(identifier, metrics=rows, epochCount=len(rows), progress=round(len(rows) / job['parameters']['epochs'] * 100),
-                            bestAccuracy=best['testAccuracy'], bestEpoch=best['epoch'], logs=(job['logs'] + [log])[-200:])
+                total = job['parameters']['epochs']
+                elapsed = seconds_since(job.get('startedAt'))
+                eta = round(elapsed / len(rows) * max(0, total - len(rows))) if rows and total else None
+                self.update(identifier, metrics=rows, epochCount=len(rows), progress=round(len(rows) / total * 100),
+                            bestAccuracy=best['testAccuracy'], bestEpoch=best['epoch'], etaSeconds=eta,
+                            logs=(job['logs'] + [log])[-200:])
         try:
             job = self.get(identifier)
-            self.update(identifier, status='RUNNING', startedAt=job.get('startedAt') or now(), pausedAt=None, error=None)
+            self.update(identifier, status='RUNNING', startedAt=job.get('startedAt') or now(), pausedAt=None, error=None, etaSeconds=None)
             if self.stop.is_set():
                 raise TrainingCancelled()
             if resume:
@@ -268,18 +284,18 @@ class JobManager:
             with self.lock:
                 if self.stop.is_set():
                     raise TrainingCancelled()
-                self.update(identifier, status='SUCCEEDED', progress=100, finishedAt=now())
+                self.update(identifier, status='SUCCEEDED', progress=100, finishedAt=now(), etaSeconds=0)
         except TrainingPaused:
             if self.stop.is_set():
-                self.update(identifier, status='CANCELLED', finishedAt=now())
+                self.update(identifier, status='CANCELLED', finishedAt=now(), etaSeconds=None)
             else:
                 job = self.get(identifier)
-                self.update(identifier, status='PAUSED', pausedAt=now(),
+                self.update(identifier, status='PAUSED', pausedAt=now(), etaSeconds=None,
                             logs=(job['logs'] + [f"训练已暂停于第 {job['epochCount']} 轮；可从断点恢复"])[-200:])
         except TrainingCancelled:
-            self.update(identifier, status='CANCELLED', finishedAt=now())
+            self.update(identifier, status='CANCELLED', finishedAt=now(), etaSeconds=None)
         except Exception as error:
-            self.update(identifier, status='FAILED', error=f'{type(error).__name__}: {str(error)[:300]}', finishedAt=now())
+            self.update(identifier, status='FAILED', error=f'{type(error).__name__}: {str(error)[:300]}', finishedAt=now(), etaSeconds=None)
 
     def pause(self, identifier):
         with self.lock:
@@ -289,7 +305,7 @@ class JobManager:
             if job['status'] != 'RUNNING':
                 raise HTTPException(409, '只有正在运行的任务可以暂停')
             self.pause_event.set()
-            return self.update(identifier, status='PAUSING')
+            return self.update(identifier, status='PAUSING', etaSeconds=None)
 
     def remove_snapshot(self, identifier, snapshot_id):
         with self.lock:
@@ -371,7 +387,7 @@ class JobManager:
                 raise HTTPException(409, '该任务没有保存断点，无法恢复；请重新提交')
             self.stop.clear()
             self.pause_event.clear()
-            self.update(identifier, status='QUEUED', finishedAt=None, error=None,
+            self.update(identifier, status='QUEUED', finishedAt=None, error=None, etaSeconds=None,
                         logs=(job['logs'] + [f"从第 {job['epochCount']} 轮断点恢复训练"])[-200:])
             self.future = self.executor.submit(self.run, identifier, True)
             return self.get(identifier)
@@ -380,11 +396,11 @@ class JobManager:
         with self.lock:
             job = self.get(identifier)
             if job['status'] == 'PAUSED':
-                return self.update(identifier, status='CANCELLED', finishedAt=now())
+                return self.update(identifier, status='CANCELLED', finishedAt=now(), etaSeconds=None)
             if job['status'] not in ACTIVE:
                 raise HTTPException(409, '该任务已结束，不能取消')
             self.stop.set()
-            return self.update(identifier, status='CANCELLING')
+            return self.update(identifier, status='CANCELLING', etaSeconds=None)
 
     def close(self):
         with self.lock:

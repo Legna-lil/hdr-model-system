@@ -3,7 +3,7 @@ import { onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { auth } from '../stores/auth.js'
-import { changePassword } from '../api/index.js'
+import { changePassword, updateProfile } from '../api/index.js'
 import { passwordChangeErrors } from '../utils/auth-validation.js'
 import AccountCancellation from '../components/AccountCancellation.vue'
 import Stamp from '../components/Stamp.vue'
@@ -12,7 +12,9 @@ const router = useRouter()
 const user = auth.user
 const formRef = ref()
 const loading = ref(false)
+const savingProfile = ref(false)
 let disposed = false
+const profile = reactive({ nickname: user.value?.nickname || '' })
 const params = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 const rules = Object.fromEntries(Object.keys(params).map(field => [field, [{
   validator: (_rule, _value, callback) => {
@@ -22,6 +24,22 @@ const rules = Object.fromEntries(Object.keys(params).map(field => [field, [{
 }]]))
 function clearPasswords() { Object.assign(params, { oldPassword: '', newPassword: '', confirmPassword: '' }) }
 onBeforeUnmount(() => { disposed = true; clearPasswords() })
+
+async function saveProfile() {
+  if (savingProfile.value) return
+  const nickname = profile.nickname.trim()
+  if (nickname.length > 32) { ElMessage.error('昵称不能超过 32 个字符'); return }
+  savingProfile.value = true
+  try {
+    const updated = await updateProfile({ nickname })
+    if (disposed) return
+    auth.user.value = updated
+    profile.nickname = updated.nickname || ''
+    ElMessage.success('昵称已更新')
+  } catch (error) {
+    if (!disposed) ElMessage.error(error.message)
+  } finally { savingProfile.value = false }
+}
 
 async function submit() {
   if (loading.value) return
@@ -59,7 +77,11 @@ async function submit() {
             <div><dt>角色</dt><dd>{{ user.role === 'ADMIN' ? '管理员' : '普通用户' }}</dd></div>
             <div><dt>用户 ID</dt><dd class="mono">{{ user.id }}</dd></div>
           </dl>
-          <p class="muted" style="margin-top: 16px">角色由管理员在数据库中维护，页面不提供自助修改。</p>
+          <div class="profile-edit">
+            <el-input v-model="profile.nickname" maxlength="32" clearable placeholder="设置昵称（可留空）" aria-label="昵称" :disabled="savingProfile" @keyup.enter="saveProfile" />
+            <el-button :loading="savingProfile" @click="saveProfile">保存昵称</el-button>
+          </div>
+          <p class="muted" style="margin-top: 12px">昵称最多 32 个字符；用户名和角色由系统维护，页面不提供自助修改。</p>
         </div>
       </section>
 
@@ -89,3 +111,27 @@ async function submit() {
     <AccountCancellation />
   </div>
 </template>
+
+<style scoped>
+.profile-edit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.profile-edit .el-input {
+  max-width: 320px;
+}
+
+@media (max-width: 560px) {
+  .profile-edit {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .profile-edit .el-input {
+    max-width: none;
+  }
+}
+</style>

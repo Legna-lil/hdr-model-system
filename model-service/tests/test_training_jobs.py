@@ -64,6 +64,8 @@ class TrainingJobTests(unittest.TestCase):
         self.assertEqual(done['bestAccuracy'], 92)
         self.assertEqual(done['bestEpoch'], 2)
         self.assertEqual(len(done['metrics']), 2)
+        self.assertIsNotNone(done.get('etaSeconds'))
+        self.assertGreaterEqual(done['etaSeconds'], 0)
         manager.close()
         # Simulate a previous process interrupted mid-run; never resume it silently.
         path = self.root / job['id'] / 'state.json'

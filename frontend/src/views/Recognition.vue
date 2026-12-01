@@ -26,6 +26,7 @@ const ordered = computed(() => mode.value === 'ordered')
 const scattered = computed(() => mode.value === 'scattered')
 const sequenceResult = ref(null)
 const recordId = computed(() => sequenceResult.value?.recordId || result.value?.recordId || null)
+const lowConfidence = computed(() => result.value?.confidence != null && result.value.confidence < 0.4)
 const selectedDigitIndex = ref(0)
 const eraser = ref(false)
 const live = useOrderedRecognition(previewDigit, renderOrderedDigit)
@@ -482,6 +483,16 @@ onBeforeUnmount(() => {
               <b>{{ (result.confidence * 100).toFixed(2) }}%</b>
             </div>
           </div>
+
+          <el-alert
+            v-if="lowConfidence"
+            title="低置信度：低于 40%，本次识别可能不可靠"
+            description="请核对书写内容，或使用下方「正确 / 错误」进行人工判定；该结果会计入低质样本统计。"
+            type="warning"
+            :closable="false"
+            show-icon
+            style="margin-top: 12px"
+          />
 
           <div class="verdict-row">
             <div class="verdict-text">

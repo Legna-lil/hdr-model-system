@@ -13,7 +13,7 @@ http.interceptors.response.use(response => { if (response.data.code !== 200) ret
   message.status = error.response?.status
   return Promise.reject(message)
 })
-export const api = { health:()=>http.get('/health'), dashboard:()=>http.get('/dashboard/summary', { timeout: 25000 }), models:()=>http.get('/models'), tasks:()=>http.get('/training/tasks'), task:id=>http.get('/training/tasks/'+encodeURIComponent(id)), users:search=>http.get('/users',{params:{search}}), statistics:scope=>http.get('/statistics/summary', { params: { scope } }), register:data=>http.post('/auth/register', data), login:data=>http.post('/auth/login', data) }
+export const api = { health:()=>http.get('/health'), dashboard:()=>http.get('/dashboard/summary', { timeout: 25000 }), models:()=>http.get('/models'), tasks:()=>http.get('/training/tasks'), task:id=>http.get('/training/tasks/'+encodeURIComponent(id)), users:search=>http.get('/users',{params:{search}}), statistics:scope=>http.get('/statistics/summary', { params: { scope } }), resources:()=>http.get('/system/resources'), register:data=>http.post('/auth/register', data), login:data=>http.post('/auth/login', data) }
 
 function uploadDigit(path, file, signal) {
   const form = new FormData()
@@ -62,6 +62,7 @@ export const verifyRecognition = (id, correct) =>
   http.post('/recognition/records/' + encodeURIComponent(id) + '/verify', { correct })
 export const clearRecognitionRecords = token => http.delete('/recognition/records', { headers: { Authorization: `Bearer ${token}` } })
 export const changePassword = data => http.post('/auth/password', data)
+export const updateProfile = data => http.put('/auth/profile', data)
 export const deactivateAccount = (data, token) => http.post('/auth/deactivate', data, { headers: { Authorization: `Bearer ${token}` } })
 export const deactivateUser = (id, token) => http.delete('/users/' + encodeURIComponent(id), { headers: { Authorization: `Bearer ${token}` } })
 export const createTrainingJob = parameters => http.post('/training/jobs', parameters)

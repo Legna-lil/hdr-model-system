@@ -9,6 +9,7 @@ import AppIcon from '../components/AppIcon.vue'
 import DataChart from '../components/DataChart.vue'
 import LazySelect from '../components/LazySelect.vue'
 import { createHistoryLoader, createModelNameLookup, formatHistoryTime } from '../utils/recognition-history.js'
+import { statisticsCsv } from '../utils/statistics-export.js'
 
 const isAdmin = computed(() => auth.user.value?.role === 'ADMIN')
 const scope = ref(isAdmin.value ? 'all' : 'self')
@@ -95,10 +96,25 @@ function clearFilters() {
 async function refreshAll() { await Promise.all([reload(), loadHistory(1), loadFilterOptions(), reloadModels()]) }
 onMounted(() => { loadFilterOptions(); loadHistory() })
 
+function exportCsv() {
+  if (!data.value) return
+  const blob = new Blob([statisticsCsv(data.value, scope.value)], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `识别统计_${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+  ElMessage.success('已导出当前统计 CSV')
+}
+
 const verifiedCorrect = computed(() => data.value?.verifiedCorrect ?? 0)
 const verifiedIncorrect = computed(() => data.value?.verifiedIncorrect ?? 0)
 const verifiedTotal = computed(() => verifiedCorrect.value + verifiedIncorrect.value)
 const verifiedRate = computed(() => verifiedTotal.value ? percentage.format(verifiedCorrect.value / verifiedTotal.value) : '—')
+const lowConfidence = computed(() => data.value?.lowConfidenceCount ?? 0)
 const active = ref('trend')
 const sections = computed(() => [
   {
@@ -140,6 +156,7 @@ const current = computed(() => sections.value.find(item => item.key === active.v
         <el-radio-button value="all">全部用户</el-radio-button>
         <el-radio-button value="self">仅自己</el-radio-button>
       </el-radio-group>
+      <el-button v-if="isAdmin" :disabled="!data || loading" @click="exportCsv">导出 CSV</el-button>
       <el-button :loading="loading || historyLoading" :disabled="clearing" @click="refreshAll">刷新数据</el-button>
     </div>
 
@@ -225,9 +242,10 @@ const current = computed(() => sections.value.find(item => item.key === active.v
               <div><span class="label">错误</span><b class="mono">{{ number.format(verifiedIncorrect) }}</b></div>
               <div><span class="label">未判定</span><b class="mono">{{ number.format(data.unverified ?? 0) }}</b></div>
               <div><span class="label">人工正确率</span><b class="mono">{{ verifiedRate }}</b></div>
+              <div><span class="label">低质样本 &lt; 0.4</span><b class="mono">{{ number.format(lowConfidence) }}</b></div>
             </div>
             <p class="verify-note muted">
-              人工判定对应结果页的「正确 / 错误」；未标记的结果计为未判定，不参与正确率。
+              人工判定对应结果页的「正确 / 错误」；未标记的结果计为未判定，不参与正确率。成功识别的置信度低于 0.4 时计为低质样本。
             </p>
           </section>
           <DataChart
@@ -457,7 +475,7 @@ const current = computed(() => sections.value.find(item => item.key === active.v
 
 .verify-kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 1px;
   margin: 0 18px 14px;
   border: 1px solid var(--rule);

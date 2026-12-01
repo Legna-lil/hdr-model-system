@@ -126,7 +126,6 @@ onBeforeUnmount(() => narrowNav.removeEventListener('change', revealActiveNav))
           </div>
           <template v-if="currentUser">
             <RouterLink class="topbar-user" to="/profile" title="个人中心" :aria-label="'个人中心 · ' + displayName">
-              <span class="account-avatar" aria-hidden="true">{{ initial }}</span>
               <span class="account-name">{{ displayName }}</span>
               <span class="role">{{ roleText }}</span>
             </RouterLink>

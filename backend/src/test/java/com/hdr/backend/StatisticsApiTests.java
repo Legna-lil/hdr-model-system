@@ -46,12 +46,15 @@ class StatisticsApiTests extends AuthenticatedApiTest {
         jdbc.update(sql,other.id(),mid,9,null,1,start.format(format));
         jdbc.update(sql,uid,mid,9,null,1,start.minusSeconds(1).format(format));
         jdbc.update(sql,uid,mid,9,null,1,start.plusDays(7).format(format));
+        jdbc.update("UPDATE recognition_record SET confidence=0.2 WHERE user_id=? AND predicted_text='00127'",uid);
+        jdbc.update("UPDATE recognition_record SET confidence=0.9 WHERE user_id=? AND predicted_digit=7",uid);
         var response=summary(token);
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat((java.util.List<Integer>)JsonPath.read(response.body(),"$.data.recognitionTrend")).containsExactly(1,1,1,0,0,0,0);
         assertThat((java.util.List<Integer>)JsonPath.read(response.body(),"$.data.digitDistribution")).containsExactly(2,1,1,0,0,0,0,2,0,0);
         assertThat((Integer)JsonPath.read(response.body(),"$.data.successCount")).isEqualTo(2);
         assertThat((Integer)JsonPath.read(response.body(),"$.data.failureCount")).isEqualTo(1);
+        assertThat((Integer)JsonPath.read(response.body(),"$.data.lowConfidenceCount")).isEqualTo(1);
         assertThat((java.util.List<Integer>)JsonPath.read(response.body(),"$.data.modelUsage")).containsExactly(2);
         var request=HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/recognition/records"))
             .header("Authorization","Bearer "+token).DELETE().build();

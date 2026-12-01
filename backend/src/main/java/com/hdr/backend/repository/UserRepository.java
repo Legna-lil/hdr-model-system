@@ -88,6 +88,11 @@ public class UserRepository {
                 "WHERE id = ? AND password_hash = ? AND deleted = 0 AND status = 1", newHash, id, previousHash) == 1;
     }
 
+    public boolean updateNickname(long id, String nickname) {
+        return jdbc.update("UPDATE sys_user SET nickname = ?, updated_at = CURRENT_TIMESTAMP " +
+                "WHERE id = ? AND deleted = 0 AND status = 1", nickname, id) == 1;
+    }
+
     @Transactional
     public boolean deactivateSelf(long id, String passwordHash) {
         jdbc.execute("PRAGMA defer_foreign_keys = ON");

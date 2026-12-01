@@ -23,6 +23,12 @@ const metrics = computed(() => summary.value ? [
   { label: '在用模型', value: summary.value.activeModels, icon: 'recognition', to: '/recognition' },
   { label: '历史实验', value: summary.value.trainingTasks, icon: 'monitor', to: '/monitor' },
 ] : [])
+const percent = value => (value == null ? '暂无' : (value * 100).toFixed(1) + '%')
+const quality = computed(() => summary.value ? [
+  { label: '识别总量（近 7 天）', value: summary.value.recognitionTotal ?? 0, note: `成功 ${summary.value.successCount ?? 0} · 失败 ${summary.value.failureCount ?? 0}` },
+  { label: '人工成功率', value: percent(summary.value.verifiedRate), note: `正确 ${summary.value.verifiedCorrect ?? 0} · 错误 ${summary.value.verifiedIncorrect ?? 0}` },
+  { label: '低质样本', value: summary.value.lowConfidenceCount ?? 0, note: '成功识别且置信度低于 0.4' },
+] : [])
 const pythonState = computed(() => {
   if (error.value) return 'off'
   if (loading.value || !data.value) return 'unknown'
@@ -54,6 +60,13 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
           <strong class="num">{{ metric.value }}</strong>
         </RouterLink>
       </div>
+      <section v-if="quality.length" class="panel quality-panel" aria-label="识别质量">
+        <div v-for="item in quality" :key="item.label" class="quality-item">
+          <span class="label">{{ item.label }}</span>
+          <b class="mono">{{ item.value }}</b>
+          <span class="muted">{{ item.note }}</span>
+        </div>
+      </section>
       <div class="split is-wide">
         <section v-if="activeModel" class="record">
           <div class="record-head">
@@ -265,6 +278,12 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
 .overview-metric-head svg { color: var(--accent); }
 .overview-metric strong { font-size: 30px; color: var(--ink); }
 .overview-model-label { margin: 0 0 5px; }
+.quality-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 0; }
+.quality-item { display: grid; gap: 5px; padding: 14px 18px; }
+.quality-item + .quality-item { border-left: 1px solid var(--rule); }
+.quality-item .label { color: var(--ink-3); font-size: 11.5px; }
+.quality-item b { font-size: 22px; color: var(--ink); }
+.quality-item .muted { font-size: 11.5px; }
 
 @media (max-width: 610px) {
   .overview-hero { grid-template-columns: minmax(0, 1fr); }
@@ -273,5 +292,7 @@ const accountState = computed(() => (user.value ? 'on' : 'unknown'))
   .overview-metric { padding: 12px 9px; }
   .overview-metric-head { font-size: 12px; }
   .overview-metric-head > svg { display: none; }
+  .quality-panel { grid-template-columns: minmax(0, 1fr); }
+  .quality-item + .quality-item { border-left: 0; border-top: 1px solid var(--rule); }
 }
 </style>
