@@ -1,0 +1,24 @@
+{
+  "name": "hdr-model-system",
+  "version": "1.0.0",
+  "description": "A software system combining hand-written digit recognition with model management and training supervising.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Legna-lil/hdr-model-system.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Legna-lil/hdr-model-system/issues"
+  },
+  "homepage": "https://github.com/Legna-lil/hdr-model-system#readme"
+}

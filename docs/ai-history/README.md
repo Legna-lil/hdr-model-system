@@ -12,6 +12,7 @@
 
 | 日期 | 任务 | 记录 |
 | --- | --- | --- |
+| 2026-12-06 | 本地/服务器部署支持与部署说明书重写（Android 原生客户端，不再涉及手机网页） | [server-deployment](2026-12-06-server-deployment.md) |
 | 2026-12-01 | 代码—需求—设计—测试对齐（48 条 FR、删除 7 条旧需求） | [code-requirement-alignment](2026-12-01-code-requirement-alignment.md) |
 | 2026-11-30 | 测试报告重构（需求—设计—测试逐条对应）与测试大纲 | [test-report-restructure](2026-11-30-test-report-restructure.md) |
 | 2026-11-23 | 在线训练暂停/断点恢复与基于已有模型的微调 | [training-pause-resume](2026-11-23-training-pause-resume-finetune.md) |

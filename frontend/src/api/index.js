@@ -9,7 +9,7 @@ http.interceptors.request.use(config => {
 http.interceptors.response.use(response => { if (response.data.code !== 200) return Promise.reject(new Error(response.data.message)); return response.data.data }, error => {
   const sent = error.config?.headers?.Authorization
   if (error.response?.status === 401 && sent?.startsWith('Bearer ')) auth.clear(sent.slice(7))
-  const message = new Error(error.response?.data?.message || '无法连接后端，请确认 Spring Boot 已在 localhost:8080 启动后重试。')
+  const message = new Error(error.response?.data?.message || '无法连接后端，请确认后端服务已启动后重试。')
   message.status = error.response?.status
   return Promise.reject(message)
 })
