@@ -1,70 +1,128 @@
 # hdr-model-system
-A software system combining hand-written digit recognition with model management and training supervising.
 
-## 本地开发
+**手写数字识别系统（HDR Console）** 是一个面向课程项目的端到端手写数字识别、模型管理与在线训练系统。PC 管理端与 Android 原生客户端共用 Spring Boot 后端；模型推理和训练由独立的 FastAPI/PyTorch 服务完成。
 
-项目包含 Vue 管理后台、Spring Boot API，以及 Python 推理与在线训练服务。数字识别调用真实 LeNet；训练监控、模型信息及概览读取真实任务/实验文件，用户读取本地 SQLite，识别统计仍为演示数据。管理功能需要登录，用户列表仅管理员可访问；已支持在线提交、暂停/断点恢复、取消及保存模型，也可以从已登记模型的最佳权重继续训练（微调），识别页可切换当前账号使用的识别模型。
+## 项目目标
 
-- frontend/：Vue 3、Vite、JavaScript、Element Plus、ECharts。
-- backend/：Java 21、Spring Boot 4.1.2、Maven Wrapper。
-- model-service/：Python 3.11/3.12、PyTorch、FastAPI；保留原训练代码和实验文件。
-- docs/ai-history/：独立开发任务的历史记录与验证结果。
+- 支持单数字、数字串、实时数字串和散布数字识别，返回识别文本、置信度及十类概率。
+- 提供模型管理、数据集管理、在线训练、训练监控、暂停/恢复/取消、训练中权重快照和基于已登记模型的微调。
+- 提供识别历史、人工判定、统计分析与 CSV 导出；支持 USER/ADMIN 角色、注册登录、个人中心、用户管理和首次管理员初始化。
+- Android 客户端提供与 PC 一致的识别模式、账号功能和服务地址配置，不内置模型或离线权重。
 
-首次使用先访问 `/register` 注册，再登录。注册账号固定为 USER，无默认管理员。需要管理员时，由项目维护者在 IDEA Database 中连接自己的 `backend/data/hdr-users.db`，为已确认的账号执行参数化 SQL：`UPDATE sys_user SET role='ADMIN', updated_at=CURRENT_TIMESTAMP WHERE username=:username AND deleted=0;`，将 `:username` 绑定到该账号；不要向普通用户提供角色修改入口。
+当前 PC 功能范围对应 48 条功能需求（FR）。
 
-默认 JWT 有效期为 24 小时。可通过 `JWT_SECRET` 配置私有随机签名密钥，不要提交密钥；未设置时服务每次启动生成随机密钥，重启后需要重新登录。前端只持久化 token，并通过 `/api/auth/me` 恢复身份；退出清除本机登录状态，当前没有服务端 token 撤销列表。已有登录状态在本次升级后应重新登录。
+## 运行环境
 
-登录后点击顶栏「个人中心」（`/profile`）可查看账号信息并修改自己的密码，需要填写原密码、新密码和确认新密码。新密码沿用注册规则且不能与原密码相同；修改成功后，该账号此前签发的 token 全部失效，需用新密码重新登录。此次增加密码状态绑定后，升级前的旧 token 也需要重新登录，账号角色不受影响。
+| 组件 | 要求 |
+| --- | --- |
+| 操作系统 | Windows 11 64 位（本地演示）；服务端可使用 Windows 或 Linux |
+| Java | JDK 21，Spring Boot 4.1.2，Maven Wrapper |
+| Python | Python 3.12（验证环境 3.12.15），PyTorch 2.14.1 CPU、FastAPI、Uvicorn |
+| Node.js | 22.18+ 或 24.12+，Vue 3、Vite 8、Element Plus、ECharts |
+| 数据库 | SQLite 3，数据库文件 `backend/data/hdr-users.db` |
+| 浏览器 | 近期 Chrome / Edge，桌面端建议 1440×900 及以上 |
+| Android | Android 7.0（API 24）及以上，Kotlin + Jetpack Compose，compileSdk 37 |
+| 训练硬件 | CPU，单任务训练，不依赖 GPU |
 
-Python 使用独立 Conda 环境（本项目验证位置为 D:\miniconda3\envs\hdr-model），不使用项目内 .venv。首次配置示例：
+Android 构建使用工程内 Gradle Wrapper（Gradle 9.6）；详细要求见 [Android 客户端说明](frontend_android/README.md)。
 
-~~~powershell
-conda create -p D:\miniconda3\envs\hdr-model python=3.12 pip -y
-conda activate D:\miniconda3\envs\hdr-model
-python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
-# 切换至 model-service 目录后注册包及其余依赖
-python -m pip install -e ".[test]"
-~~~
+## 快速开始
 
-已有上述环境时只需激活，不要重复创建。以下 Python 命令均在已激活的环境中执行。实际验证版本和完整测试记录见 docs/ai-history/2026-10-28-model-integration.md。
+### 本地源码运行
 
-按以下顺序在三个终端启动服务：
+建议为 Python 使用独立虚拟环境或 Conda 环境，并按 `model-service/requirements.txt` 安装依赖。
 
-~~~powershell
-# 终端 1：model-service
+```powershell
+# 终端 1：模型服务
+cd model-service
+python -m pip install -r requirements.txt
 python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 
-# 终端 2：backend（也可在 IntelliJ IDEA 运行 BackendApplication）
-.\mvnw.cmd spring-boot:run
+# 终端 2：Spring Boot 业务后端
+cd backend
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--app.db.path=data/hdr-users.db"
 
-# 终端 3：frontend（WebStorm 终端）
-npm install
+# 终端 3：PC 前端
+cd frontend
+npm ci
 npm run dev
-~~~
+```
 
-访问 http://localhost:5173/recognition；健康检查分别为 http://127.0.0.1:8000/health 和 http://localhost:8080/api/health。前端只调用 Spring Boot，由其转发图片至 Python。可通过环境变量 MODEL_SERVICE_URL 修改 Python 服务地址，默认 http://127.0.0.1:8000。
+访问 <http://127.0.0.1:5173>。健康检查地址：
 
-后端首次启动会自动按 docs/database-and-api-design.md 初始化 sys_user、model、recognition_record 三张表（SQLite 等价结构），数据库文件位于 backend/data/hdr-users.db（该目录已加入 Git 忽略）。可在 IntelliJ IDEA 的 Database 工具窗口用 SQLite 驱动直接打开该文件查看数据。
+- 模型服务：<http://127.0.0.1:8000/health>
+- 业务后端：<http://127.0.0.1:8080/api/health>
 
-若特定 Windows 环境运行 Java 时出现回环套接字错误，可在 IDEA 的 VM options 添加 -Djdk.net.unixdomain.tmpdir=.，Working directory 设为 backend。
+首次启动空库会自动建表并创建初始管理员，默认账号 `admin`、密码 `admin123`（由 `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD` 配置），首次登录后应立即修改。未设置 `JWT_SECRET` 时，每次启动生成随机签名密钥，重启后需要重新登录。
 
-~~~powershell
-# model-service：评估现有权重，不重新训练、不覆盖实验文件
-python scripts/verify_model.py
-# model-service：推理与接口测试
+## 部署
+
+- **Windows 一键启动包**：位于 `release/HDRSystem-win64/`，双击 `HDRSystem.exe` 或 `start.bat`。需要本机 Java 21，以及已安装模型服务依赖的 Python 环境；不需要在运行机器上安装 Node.js。按 `config.ini` 配置 Python/Java 路径和端口，日志位于 `logs/`。启动器使用发布目录自带的网页静态服务和 `/api` 代理。
+- **服务器部署**：先 `cd frontend && npm ci && npm run build`，再 `cd backend && ./mvnw -DskipTests package`。模型服务以单 worker、非 reload 方式启动并绑定 `127.0.0.1:8000`；Spring Boot 通过 `MODEL_SERVICE_URL` 访问它，并通过 `HDR_WEB_DIR` 指向 `frontend/dist` 同源提供网页与 `/api`。训练产物目录由 `HDR_TRAINING_ROOT` 指定。正式对外部署建议前置 Nginx 并启用 HTTPS。
+- **Android 客户端**：用 Android Studio 打开 `frontend_android/`，或在 `frontend_android/` 目录执行 `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug`。在 App 的“我的”中填写服务根地址（不带 `/api`）；模拟器默认使用 `http://10.0.2.2:8080`，真机使用电脑局域网地址或 `adb reverse tcp:8080 tcp:8080`。Debug 包允许本地 HTTP，Release 包需要 HTTPS 后端。
+
+生产部署应设置独立的 `JWT_SECRET`、初始管理员密码和安全的数据目录；不要将 `backend/data/`、`model-service/runs/` 下的用户数据或权重产物提交到 Git。
+
+## 概要设计
+
+```text
+PC 管理端（Vue 3） / Android 客户端（Kotlin + Compose）
+                 │  REST / JSON，JWT
+                 ▼
+        Spring Boot 8080
+        认证、用户、模型与训练编排、识别记录、统计
+                 │
+                 ├── SQLite：sys_user / model / recognition_record
+                 │  HTTP（multipart / JSON）
+                 ▼
+        FastAPI 8000
+        图像预处理、LeNet 推理、训练任务、检查点与快照
+                 │
+                 └── model-service/runs/：权重、训练指标、检查点和任务状态
+```
+
+- **`frontend/`**：PC 管理端，包含系统概览、数字识别、模型管理、数据集管理、模型训练、训练监控、统计分析和用户管理，以及个人中心。数字识别支持单数字、数字串、实时数字串和散布识别。
+- **`backend/`**：Spring Boot REST 服务，负责 JWT 鉴权、USER/ADMIN 权限、用户与个人中心、模型和数据集管理、训练任务转发与轮询、识别记录、统计导出。业务数据使用 SQLite 的三张表：`sys_user`、`model`、`recognition_record`。
+- **`model-service/`**：FastAPI + PyTorch 服务，负责图像预处理、LeNet/SmallCNN 推理、训练选项、在线训练、暂停/恢复/取消、检查点和权重快照。内置 MNIST、EMNIST MNIST，支持自定义数据集；模型和实验数据读取 `model-service/runs/`。
+- **`frontend_android/`**：Kotlin + Jetpack Compose 原生客户端，支持单数字、数字串、实时识别、散布识别、账号与服务地址配置；Token 使用 Android Keystore 加密保存。
+- **`release/HDRSystem-win64/`**：Windows 一键启动包，内含后端 JAR、前端构建产物和模型服务目录。
+
+客户端只调用 Spring Boot，不直接访问 FastAPI；模型服务默认只监听本机回环地址。密码使用 BCrypt 摘要存储，登录签发 24 小时 JWT；USER/ADMIN 角色由后端校验，修改密码会使此前签发的 Token 失效。
+
+训练为 CPU 单工作线程、一次一个任务，忙时返回 409；训练期间可在监控页查看曲线和日志，暂停、取消或保存检查点。在线训练产物写入 `model-service/runs/online/train_<UUID>/`，完成后登记为模型，但不自动替换当前识别权重。模型在 MNIST 测试集上的历史最佳准确率为 99.13%，该指标不代表网页或手机自然手写的实际准确率；置信度仅为模型输出，不保证判定正确。
+
+## 目录结构
+
+```text
+backend/                 Spring Boot 业务后端
+frontend/                Vue 3 PC 管理端
+model-service/           FastAPI + PyTorch 模型服务
+frontend_android/        Android 原生客户端
+release/HDRSystem-win64/ Windows 一键启动包
+docs/ai-history/         开发与验证记录
+```
+
+## 测试与验证
+
+```powershell
+# model-service
+cd model-service
 python -m unittest discover -s tests -v
+python scripts/verify_model.py
+
 # backend
+cd ..\backend
 .\mvnw.cmd test
+
 # frontend
+cd ..\frontend
 npm run build
-~~~
 
-模型使用 runs/lenet_mnist/config.yaml 对应的归一化参数。网页手写表现应独立验收，不能直接套用 MNIST 测试准确率。开发与验证详情见 [AI 历史索引](docs/ai-history/README.md)。
+# Android
+cd ..\frontend_android
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```
 
-训练配置页通过 Python 获取注册选项、默认参数和兼容关系，目前支持 MNIST + LeNet。登录后按四步设置数据集/结构、超参数、名称并确认，再点击「启动训练」，在监控页查看真实状态、曲线和日志，可暂停、从断点恢复或取消；训练中还可以「存权重」，把当前最佳或当前权重存成快照，不需要暂停。快照会作为独立模型出现在模型管理中，可查看详情、删除或切换为识别模型。也可以在第一步选择「基于已有模型微调」，从某个已登记模型（含快照）的权重继续训练，完成后登记为新模型。默认 50 Epoch，首次试用建议按需求设为 1；本机 CPU 训练可能持续数分钟或更久。团队扩展数据集参阅 [数据集接入指南](docs/guides/adding-datasets.md)。
+更完整的自动化结果、人工验证和限制说明见 [AI 开发历史](docs/ai-history/README.md)；模型服务接口和实验文件约定见 [模型服务说明](model-service/README.md)，手机端构建与连接说明见 [Android 客户端说明](frontend_android/README.md)，Windows 发布包使用说明见 [发布包 README](release/HDRSystem-win64/README.txt)。
 
-同一模型服务只运行一个训练任务，忙时新提交返回 409。新任务保存到 `model-service/runs/online/train_<UUID>/`，含 state.json、config.yaml、history.json/csv、权重与 checkpoint，不覆盖原 lenet_mnist，也不自动替换当前识别模型。普通用户只看到自己的在线任务/模型，管理员可管理全部；原无归属的历史模型保持共享只读。完成模型与手动权重快照都会出现在模型管理中，识别页可切换当前账号使用的模型。
-
-Python 请只运行一个 Uvicorn worker，训练期间不要启用自动 reload。取消在批次间生效，暂停同样在当前批次结束后立即生效，并保存本轮中途断点；关闭服务会等待正在运行的任务安全结束取消。服务异常退出后，首次访问任务接口会把仍有断点的任务标记为「已暂停」以便恢复，没有断点的任务标记为中断，不自动续训。任务记录与产物需要自行备份，不要当作缓存删除或自动提交到 Git。本次没有调整忽略规则。
-
-运行 HTTP 联调脚本前先登录，把本次 token 临时放入 `HDR_API_TOKEN`；可用 `HDR_API_BASE` 覆盖默认 `http://127.0.0.1:5173/api` 以验证隔离服务，避免在脚本中写入账号密码或 token。
+课程交付文档（需求规格、详细设计、测试计划/报告、安装手册、用户手册、项目计划与总结）另行归档；本 README 保留工程入口和运行摘要。
